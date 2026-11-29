@@ -114,3 +114,27 @@ suggested interval. Existing subscriptions retain their stored switch, interval
 and choice to follow server recommendations; local files retain their old behavior.
 New plugin subscriptions also default to 360 minutes with updates enabled.
 The existing application startup, interval and Cron scheduling paths remain unchanged.
+
+## Windows 更新交接修复（第 5 次定制）
+
+`windows-update.patch` 在既有客户端和默认值补丁后应用，仍由同一 CI 测试、构建和发布。
+此补丁面向 Windows／Win7 的 NSIS 安装器：安装交接时，当前客户端已具备管理员权限且
+TUN 开启，才传入固定的 `--keep-tun-admin` 标记。安装器通过现有 `customInstall` hook
+再次确认静默、updated、force-run、管理员与内部标记，直接启动固定新客户端后返回，
+保留同账号已批准的权限；TUN 关闭、普通安装和没有标记的更新沿原启动路径。
+
+客户端确认安装器进程已创建后才退出。提权拒绝或启动失败原样返回错误，移除 Windows
+普通打开安装器的回退。失败在主进程记录一次，本次运行暂停自动安装，恢复原更新入口；
+手动重试仍然放行，侧栏重挂和轻量模式重开窗口不会再自动请求提权，完全退出后恢复原
+静默更新配置。手动失败保留原详情提示及确定按钮；后台失败不新增错误提示或定时重试。
+macOS/pkg、Windows 便携 7z、下载校验、用户配置和 TUN 启动保护沿用原行为。
+
+CI 的 `test_windows_update.mjs` 执行真实 TypeScript 处理函数和 UI 调用者的隔离回归，
+覆盖拒绝／启动失败、进程确认、重试与去重、窗口缓存、固定参数、完整性校验及 NSIS hook
+时序；同时实际构建 Windows／Win7 安装器。NSIS 重启失败仅产生详情输出和非零退出码，
+该输出不等同于持久化文件日志。安装后的实际进程权限及 TUN 恢复仍需设备验收。
+
+首次安装修复版本：旧更新器不会发送新标记。手动安装时取消完成页的自动运行，然后对
+客户端选择“以管理员身份运行”，确认 TUN 开启；之后的带标记更新会延续这条权限链。
+同上游应用版本的修订仍沿原版本比较规则，需要从发行页手动下载安装。标准账号以另一
+管理员账号授权时的用户资料上下文不在本次同账号权限继承范围内。

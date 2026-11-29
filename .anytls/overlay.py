@@ -4,7 +4,7 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-PATCHES = ('client.patch', 'default-settings.patch')
+PATCHES = ('client.patch', 'default-settings.patch', 'windows-update.patch')
 LITERALS = (
     ('src/main/utils/ipc.ts', "'MetaCubeX', 'mihomo'", "'aldington-david', 'mihomo'", 3),
     ('src/main/utils/github.ts', 'https://github.com/MetaCubeX/mihomo/releases/download/',
