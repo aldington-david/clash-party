@@ -65,7 +65,7 @@ index 0cfb6bb..26241fe 100644
  import AdmZip from 'adm-zip'
  import path from 'path'
  import zlib from 'zlib'
-@@ -26,171 +27,36 @@ function resolveTargetArch() {
+@@ -26,171 +27,37 @@ function resolveTargetArch() {
  }
  const arch = resolveTargetArch()
  
@@ -138,7 +138,8 @@ index 0cfb6bb..26241fe 100644
 -
 +/* This fork bundles only the pinned AnyTLS + REALITY stable core. */
 +const { core_tag: MIHOMO_VERSION } = JSON.parse(fs.readFileSync('.anytls-build.json', 'utf8'))
-+if (!/^v\d+\.\d+\.\d+$/.test(MIHOMO_VERSION)) throw new Error('Invalid pinned core tag')
++if (!/^v\d+\.\d+\.\d+(?:-r[1-9]\d*)?$/.test(MIHOMO_VERSION))
++  throw new Error('Invalid pinned core tag')
 +const MIHOMO_URL_PREFIX = 'https://github.com/aldington-david/mihomo/releases/download'
  const MIHOMO_MAP = {
    'win32-x64': 'mihomo-windows-amd64-compatible',
@@ -248,7 +249,7 @@ index 0cfb6bb..26241fe 100644
  
    const sidecarDir = path.join(cwd, 'extra', 'sidecar')
    const sidecarPath = path.join(sidecarDir, targetFile)
-@@ -201,7 +67,6 @@ async function resolveSidecar(binInfo) {
+@@ -201,7 +68,6 @@ async function resolveSidecar(binInfo) {
    }
    const tempDir = path.join(TEMP_DIR, name)
    const tempZip = path.join(tempDir, zipFile)
@@ -256,7 +257,7 @@ index 0cfb6bb..26241fe 100644
  
    fs.mkdirSync(tempDir, { recursive: true })
    try {
-@@ -209,13 +74,36 @@ async function resolveSidecar(binInfo) {
+@@ -209,13 +75,36 @@ async function resolveSidecar(binInfo) {
        await downloadFile(downloadURL, tempZip)
      }
  
@@ -298,7 +299,7 @@ index 0cfb6bb..26241fe 100644
        console.log(`[INFO]: "${name}" unzip finished`)
      } else if (zipFile.endsWith('.tgz')) {
        // tgz
-@@ -259,7 +147,7 @@ async function resolveSidecar(binInfo) {
+@@ -259,7 +148,7 @@ async function resolveSidecar(binInfo) {
      }
    } catch (err) {
      // 需要删除文件
@@ -307,7 +308,7 @@ index 0cfb6bb..26241fe 100644
      throw err
    } finally {
      fs.rmSync(tempDir, { recursive: true })
-@@ -508,21 +396,7 @@ const resolveFont = async () => {
+@@ -508,21 +397,7 @@ const resolveFont = async () => {
  }
  
  const tasks = [
@@ -546,10 +547,10 @@ index 2af5ecb..0c99658 100644
  export function appConfigPath(): string {
 diff --git a/src/main/utils/github.test.ts b/src/main/utils/github.test.ts
 new file mode 100644
-index 0000000..5c4cda3
+index 0000000..6ca1627
 --- /dev/null
 +++ b/src/main/utils/github.test.ts
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,59 @@
 +import { describe, expect, it, vi } from 'vitest'
 +
 +const { get, stopCore, rmSync } = vi.hoisted(() => ({
@@ -578,22 +579,36 @@ index 0000000..5c4cda3
 +vi.mock('os', () => ({ platform: () => 'linux' }))
 +
 +describe('fork core integrity', () => {
-+  it('uses direct release checksums and rejects a mirror mismatch before stopping or replacing the core', async () => {
-+    get.mockImplementation(async (url: string) => ({
-+      status: 200,
-+      data: url.endsWith('sha256sum.txt')
-+        ? `${'0'.repeat(64)}  mihomo-linux-amd64-compatible-v1.19.32.gz\n`
-+        : Buffer.from('wrong archive')
-+    }))
-+    const { installMihomoCore } = await import('./github')
-+    await expect(installMihomoCore('v1.19.32')).rejects.toThrow('Core checksum mismatch')
-+    expect(get.mock.calls[0][0]).toMatch(/^https:\/\/mirror\.invalid\//)
-+    expect(get.mock.calls[1][0]).toBe(
-+      'https://github.com/aldington-david/mihomo/releases/download/v1.19.32/sha256sum.txt'
-+    )
-+    expect(stopCore).not.toHaveBeenCalled()
-+    expect(rmSync.mock.calls.every(([path]) => String(path).includes('temp-core.'))).toBe(true)
-+  })
++  it.each(['v1.19.34-r0', 'v1.19.34-r1/other', 'v1.19.34-beta'])(
++    'rejects invalid core tag %s before downloading',
++    async (version) => {
++      vi.clearAllMocks()
++      const { installMihomoCore } = await import('./github')
++      await expect(installMihomoCore(version)).rejects.toThrow('Invalid stable core version')
++      expect(get).not.toHaveBeenCalled()
++      expect(stopCore).not.toHaveBeenCalled()
++    }
++  )
++  it.each(['v1.19.32', 'v1.19.34-r1'])(
++    'checks %s against direct release checksums before stopping or replacing the core',
++    async (version) => {
++      vi.clearAllMocks()
++      get.mockImplementation(async (url: string) => ({
++        status: 200,
++        data: url.endsWith('sha256sum.txt')
++          ? `${'0'.repeat(64)}  mihomo-linux-amd64-compatible-${version}.gz\n`
++          : Buffer.from('wrong archive')
++      }))
++      const { installMihomoCore } = await import('./github')
++      await expect(installMihomoCore(version)).rejects.toThrow('Core checksum mismatch')
++      expect(get.mock.calls[0][0]).toMatch(/^https:\/\/mirror\.invalid\//)
++      expect(get.mock.calls[1][0]).toBe(
++        `https://github.com/aldington-david/mihomo/releases/download/${version}/sha256sum.txt`
++      )
++      expect(stopCore).not.toHaveBeenCalled()
++      expect(rmSync.mock.calls.every(([path]) => String(path).includes('temp-core.'))).toBe(true)
++    }
++  )
 +})
 diff --git a/src/main/utils/github.ts b/src/main/utils/github.ts
 index 96e1c04..7d726ea 100644
@@ -607,15 +622,16 @@ index 96e1c04..7d726ea 100644
  import { platform } from 'os'
  import { join } from 'path'
  import { createGunzip } from 'zlib'
-@@ -171,6 +172,7 @@ export async function downloadGitHubAsset(url: string, outputPath: string): Prom
+@@ -171,6 +172,8 @@ export async function downloadGitHubAsset(url: string, outputPath: string): Prom
   */
  export async function installMihomoCore(version: string): Promise<void> {
    try {
-+    if (!/^v\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid stable core version')
++    if (!/^v\d+\.\d+\.\d+(?:-r[1-9]\d*)?$/.test(version))
++      throw new Error('Invalid stable core version')
      log.info(`Installing mihomo core version ${version}`)
  
      const plat = platform()
-@@ -178,9 +180,9 @@ export async function installMihomoCore(version: string): Promise<void> {
+@@ -178,9 +181,9 @@ export async function installMihomoCore(version: string): Promise<void> {
  
      // 映射平台和架构到 GitHub Release 文件名
      const key = `${plat}-${arch}`
@@ -627,7 +643,7 @@ index 96e1c04..7d726ea 100644
        throw new Error(`Unsupported platform "${plat}-${arch}"`)
      }
  
-@@ -190,32 +192,56 @@ export async function installMihomoCore(version: string): Promise<void> {
+@@ -190,32 +193,56 @@ export async function installMihomoCore(version: string): Promise<void> {
  
      const coreDir = mihomoCoreDir()
      const tempZip = join(coreDir, `temp-core.${urlExt}`)

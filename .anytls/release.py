@@ -62,13 +62,43 @@ def release_for_tag(repository, tag):
     return result
 
 
-def stable_tag(release):
+def core_version(tag):
+    match = re.fullmatch(r'(v\d+\.\d+\.\d+)(?:-r([1-9]\d*))?', tag)
+    if not match:
+        raise ValueError(f'Unexpected stable core version: {tag}')
+    return match[1], int(match[2] or 0)
+
+
+def stable_tag(release, *, core=False):
     if not release or release['draft'] or release['prerelease']:
         raise ValueError('A published stable release is required')
     tag = release['tag_name']
-    if not re.fullmatch(r'v\d+\.\d+\.\d+', tag):
+    if core:
+        core_version(tag)
+    elif not re.fullmatch(r'v\d+\.\d+\.\d+', tag):
         raise ValueError(f'Unexpected stable version: {tag}')
     return tag
+
+
+def release_identity(app_tag, core_tag):
+    core_base_tag, core_revision = core_version(core_tag)
+    package_revision = FORK_REVISION + core_revision
+    return {
+        'release_tag': f'{app_tag}-anytls-{core_base_tag}-r{package_revision}',
+        'fork_revision': FORK_REVISION, 'core_base_tag': core_base_tag,
+        'core_revision': core_revision, 'package_revision': package_revision,
+    }
+
+
+def verify_release_identity(info, app_tag, core_tag, core_sha):
+    identity = release_identity(app_tag, core_tag)
+    expected = {'app_tag': app_tag, 'core_tag': core_tag, 'core_sha': core_sha,
+                'release_tag': identity['release_tag'], 'fork_revision': FORK_REVISION}
+    if any(info.get(key) != value for key, value in expected.items()):
+        raise ValueError('Release tag already identifies a different app/core revision; preserve it and review the selected versions')
+    for key in ('core_base_tag', 'core_revision', 'package_revision'):
+        if key in info and info[key] != identity[key]:
+            raise ValueError('Release revision metadata does not match the selected app/core')
 
 
 def installers(version):
@@ -102,8 +132,7 @@ def verify_release_assets(release, version, *, draft=False):
 
 
 def verify_source_info(info, app_tag, core_tag, core_sha):
-    if info['app_tag'] != app_tag or info['core_tag'] != core_tag or info['core_sha'] != core_sha:
-        raise ValueError('Source tag no longer matches the selected stable app/core')
+    verify_release_identity(info, app_tag, core_tag, core_sha)
     if info.get('recipe_sha256') != recipe_sha256():
         raise ValueError('Unpublished source tag uses an older recipe; back it up and recreate it before retrying')
 
@@ -144,16 +173,20 @@ def output(**values):
 def prepare():
     repository = os.environ['GITHUB_REPOSITORY']
     app_tag = stable_tag(api(f'repos/{UPSTREAM}/releases/latest'))
-    core_tag = stable_tag(api(f'repos/{CORE}/releases/latest'))
+    core_tag = stable_tag(api(f'repos/{CORE}/releases/latest'), core=True)
     core_ref = api(f'repos/{CORE}/git/ref/tags/{core_tag}')['object']
     while core_ref['type'] == 'tag':
         core_ref = api(f'repos/{CORE}/git/tags/{core_ref["sha"]}')['object']
     assert core_ref['type'] == 'commit'
     core_sha = core_ref['sha']
-    release_tag = f'{app_tag}-anytls-{core_tag}-r{FORK_REVISION}'
+    identity = release_identity(app_tag, core_tag)
+    release_tag = identity['release_tag']
     release = api(f'repos/{repository}/releases/tags/{release_tag}')
     if release and not release['draft']:
         verify_release_assets(release, app_tag[1:])
+        info = json.loads(run('gh', 'release', 'download', release_tag, '--repo', repository,
+                              '--pattern', 'build-info.json', '--output', '-'))
+        verify_release_identity(info, app_tag, core_tag, core_sha)
         output(build='false')
         return
 
@@ -185,7 +218,7 @@ def prepare():
         info = {
             'app_repository': UPSTREAM, 'app_tag': app_tag, 'upstream_commit': upstream_commit,
             'core_repository': CORE, 'core_tag': core_tag, 'core_sha': core_sha,
-            'release_tag': release_tag, 'fork_revision': FORK_REVISION,
+            **identity,
             'overlay_commit': run('git', 'rev-parse', 'HEAD'),
             'patch_sha256': hashlib.sha256((ROOT / '.anytls/client.patch').read_bytes()).hexdigest(),
             'recipe_sha256': recipe_sha256(),
@@ -216,7 +249,7 @@ def publish():
     info['source_commit'] = run('git', 'rev-list', '-n', '1', tag)
     info['builds'] = [json.loads(p.read_text()) for p in builds]
     core_release = api(f'repos/{CORE}/releases/tags/{info["core_tag"]}')
-    if stable_tag(core_release) != info['core_tag']:
+    if stable_tag(core_release, core=True) != info['core_tag']:
         raise ValueError('Core release changed during the build')
     verify_builds(info['builds'], info, {asset['name']: asset.get('digest') for asset in core_release['assets']})
     (directory / 'build-info.json').write_text(json.dumps(info, indent=2) + '\n')

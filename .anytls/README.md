@@ -6,7 +6,9 @@ It uses only aldington-david/mihomo stable releases with the AnyTLS + REALITY pa
 The `anytls-reality` default branch owns the automation and `.anytls/client.patch`.
 Every hour at minute 27 (UTC), or on manual dispatch, the workflow checks the latest
 non-prerelease upstream app and custom core releases. A change in either creates
-`APP_TAG-anytls-CORE_TAG-r4`. Existing public releases are never replaced.
+`APP_TAG-anytls-CORE_BASE-rPACKAGE_REVISION`, where the package revision is this
+fork's revision plus the core's revision (zero for a core without a suffix).
+Existing public releases are never replaced.
 
 The workflow checks out the exact upstream app tag, applies the patch with
 `git apply --check`, pins the core tag, and pushes a source tag containing the
@@ -65,6 +67,23 @@ first-content signal without launching Electron. The upstream local-profile
 migration tests cover old simple-mode data, existing local profiles, and fresh
 installs before packaging. Approved defaults and subscription schedules are kept.
 The production app is never run by these checks.
+
+## 核心修订与 TFO 回退版
+
+自有核心支持正式发布的 `vX.Y.Z` 和 `vX.Y.Z-rN`，其中 `N` 为正整数；
+上游应用继续只选正式的 `vX.Y.Z`。核心 `v1.19.34-r1` 包含 TFO 回退修复，
+Party 沿用第 4 次定制，因此客户端标签为 `APP_TAG-anytls-v1.19.34-r5`。
+后续核心 `r2` 对应客户端 `r6`，同一组输入重跑仍使用原标签。
+
+`.anytls-build.json` 和发布附件 `build-info.json` 记录完整 `core_tag`、`core_sha`、
+`core_base_tag`、`fork_revision`、`core_revision` 与 `package_revision`。
+已公开版本只有在核心 SHA 和版本组成一致时才跳过；历史记录可以缺少新增的三个组成字段。
+若手工回退核心造成标签与另一组修订重名，流程停止并指出版本冲突，保留原发布内容。
+
+打包下载和应用内指定核心版本入口均接受核心修订后缀，并继续校验该完整核心标签下的
+`sha256sum.txt`。安装包名称、逐包校验文件、桌面签名方式及应用版本更新提示规则沿用现有约定。
+同一应用版本更新核心时，可使用应用内核心更新或下载新安装包；批准的默认设置和新订阅
+6 小时刷新规则继续生效。
 
 ## Initial settings in revision 3
 

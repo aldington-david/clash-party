@@ -29,7 +29,8 @@ const arch = resolveTargetArch()
 
 /* This fork bundles only the pinned AnyTLS + REALITY stable core. */
 const { core_tag: MIHOMO_VERSION } = JSON.parse(fs.readFileSync('.anytls-build.json', 'utf8'))
-if (!/^v\d+\.\d+\.\d+$/.test(MIHOMO_VERSION)) throw new Error('Invalid pinned core tag')
+if (!/^v\d+\.\d+\.\d+(?:-r[1-9]\d*)?$/.test(MIHOMO_VERSION))
+  throw new Error('Invalid pinned core tag')
 const MIHOMO_URL_PREFIX = 'https://github.com/aldington-david/mihomo/releases/download'
 const MIHOMO_MAP = {
   'win32-x64': 'mihomo-windows-amd64-compatible',

@@ -14,6 +14,52 @@ import release
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_core_revisions_do_not_relax_upstream_app_selection(self):
+        for tag in ('v1.19.34', 'v1.19.34-r1', 'v1.19.34-r12'):
+            item = {'tag_name': tag, 'draft': False, 'prerelease': False}
+            self.assertEqual(release.stable_tag(item, core=True), tag)
+            if '-r' in tag:
+                with self.assertRaises(ValueError):
+                    release.stable_tag(item)
+        for tag in ('alpha', 'v1.19.34-beta', 'v1.19.34-r0', 'v1.19.34-r01',
+                    'v1.19.34-r1/other', 'v1.19.34-r1\n'):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                release.stable_tag({'tag_name': tag, 'draft': False, 'prerelease': False}, core=True)
+        for field in ('draft', 'prerelease'):
+            with self.assertRaises(ValueError):
+                release.stable_tag({'tag_name': 'v1.19.34-r1', 'draft': False,
+                                    'prerelease': False, field: True}, core=True)
+
+    def test_core_revision_maps_to_the_existing_single_revision_package_format(self):
+        for core_tag, base, revision in (('v1.19.34', 'v1.19.34', 0),
+                                         ('v1.19.34-r1', 'v1.19.34', 1),
+                                         ('v1.19.34-r2', 'v1.19.34', 2),
+                                         ('v1.19.35-r1', 'v1.19.35', 1)):
+            expected = release.FORK_REVISION + revision
+            self.assertEqual(release.release_identity('v2.0.5', core_tag), {
+                'release_tag': f'v2.0.5-anytls-{base}-r{expected}',
+                'fork_revision': release.FORK_REVISION, 'core_base_tag': base,
+                'core_revision': revision, 'package_revision': expected,
+            })
+
+    def test_published_identity_accepts_legacy_metadata_but_rejects_revision_collisions(self):
+        info = {'app_tag': 'v2.0.5', 'core_tag': 'v1.19.34-r1', 'core_sha': 'core',
+                **release.release_identity('v2.0.5', 'v1.19.34-r1')}
+        release.verify_release_identity(info, 'v2.0.5', 'v1.19.34-r1', 'core')
+        for field in ('core_base_tag', 'core_revision', 'package_revision', 'core_sha'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                release.verify_release_identity(dict(info, **{field: 'wrong'}),
+                                                'v2.0.5', 'v1.19.34-r1', 'core')
+        legacy = {'app_tag': 'v2.0.5', 'core_tag': 'v1.19.34', 'core_sha': 'core',
+                  'release_tag': f'v2.0.5-anytls-v1.19.34-r{release.FORK_REVISION}',
+                  'fork_revision': release.FORK_REVISION}
+        release.verify_release_identity(legacy, 'v2.0.5', 'v1.19.34', 'core')
+        with patch('release.FORK_REVISION', release.FORK_REVISION + 1):
+            self.assertEqual(release.release_identity('v2.0.5', 'v1.19.34')['release_tag'],
+                             info['release_tag'])
+            with self.assertRaisesRegex(ValueError, 'different app/core revision'):
+                release.verify_release_identity(info, 'v2.0.5', 'v1.19.34', 'core')
+
     def test_checksums_include_the_sidecars_requested_by_installed_clients(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
@@ -94,33 +140,43 @@ class ReleaseTests(unittest.TestCase):
                 self.verify_sources({name: repr(url)})
 
     def test_failed_tag_cannot_reuse_an_old_recipe(self):
-        info = {'app_tag': 'v2.0.3', 'core_tag': 'v1.19.32', 'core_sha': 'core', 'recipe_sha256': 'current'}
+        info = {'app_tag': 'v2.0.3', 'core_tag': 'v1.19.32', 'core_sha': 'core',
+                'recipe_sha256': 'current', **release.release_identity('v2.0.3', 'v1.19.32')}
         with patch('release.recipe_sha256', return_value='current'):
             release.verify_source_info(info, 'v2.0.3', 'v1.19.32', 'core')
             for key in ('app_tag', 'core_sha', 'recipe_sha256'):
                 with self.assertRaises(ValueError):
                     release.verify_source_info(dict(info, **{key: 'old'}), 'v2.0.3', 'v1.19.32', 'core')
 
-    def test_prepare_checks_the_new_revision_without_modifying_the_previous_public_tag(self):
-        tag = f'v2.0.4-anytls-v1.19.34-r{release.FORK_REVISION}'
+    def test_prepare_skips_only_the_matching_published_core_and_revision(self):
         names = release.installers('2.0.4')
         current = {'draft': False, 'prerelease': False, 'assets': [
             {'name': name, 'size': 1, 'state': 'uploaded'}
             for name in names | {name + '.sha256' for name in names} | release.METADATA
         ]}
-        responses = {
-            f'repos/{release.UPSTREAM}/releases/latest': {'tag_name': 'v2.0.4', 'draft': False, 'prerelease': False},
-            f'repos/{release.CORE}/releases/latest': {'tag_name': 'v1.19.34', 'draft': False, 'prerelease': False},
-            f'repos/{release.CORE}/git/ref/tags/v1.19.34': {'object': {'type': 'commit', 'sha': 'core'}},
-            f'repos/owner/repo/releases/tags/{tag}': current,
-        }
-        with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'owner/repo'}), patch(
-            'release.api', side_effect=lambda path: responses[path]
-        ) as api, patch('release.run') as run, patch('release.output') as output:
-            release.prepare()
-            self.assertEqual(api.call_args_list[-1].args[0], f'repos/owner/repo/releases/tags/{tag}')
-            output.assert_called_once_with(build='false')
-            run.assert_not_called()
+        for core_tag in ('v1.19.34', 'v1.19.34-r1'):
+            identity = release.release_identity('v2.0.4', core_tag)
+            tag = identity['release_tag']
+            info = {'app_tag': 'v2.0.4', 'core_tag': core_tag, 'core_sha': 'core', **identity}
+            responses = {
+                f'repos/{release.UPSTREAM}/releases/latest': {'tag_name': 'v2.0.4', 'draft': False, 'prerelease': False},
+                f'repos/{release.CORE}/releases/latest': {'tag_name': core_tag, 'draft': False, 'prerelease': False},
+                f'repos/{release.CORE}/git/ref/tags/{core_tag}': {'object': {'type': 'commit', 'sha': 'core'}},
+                f'repos/owner/repo/releases/tags/{tag}': current,
+            }
+            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'owner/repo'}), patch(
+                'release.api', side_effect=lambda path: responses[path]
+            ) as api, patch('release.run', return_value=json.dumps(info)) as run, patch('release.output') as output:
+                release.prepare()
+                self.assertEqual(api.call_args_list[-1].args[0], f'repos/owner/repo/releases/tags/{tag}')
+                output.assert_called_once_with(build='false')
+                run.assert_called_once_with('gh', 'release', 'download', tag, '--repo', 'owner/repo',
+                                            '--pattern', 'build-info.json', '--output', '-')
+                output.reset_mock()
+                run.return_value = json.dumps(dict(info, core_sha='different'))
+                with self.assertRaisesRegex(ValueError, 'different app/core revision'):
+                    release.prepare()
+                output.assert_not_called()
 
     def test_publication_requires_all_fifteen_uploaded_nonempty_assets(self):
         names = release.installers('2.0.3')

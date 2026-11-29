@@ -172,7 +172,8 @@ export async function downloadGitHubAsset(url: string, outputPath: string): Prom
  */
 export async function installMihomoCore(version: string): Promise<void> {
   try {
-    if (!/^v\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid stable core version')
+    if (!/^v\d+\.\d+\.\d+(?:-r[1-9]\d*)?$/.test(version))
+      throw new Error('Invalid stable core version')
     log.info(`Installing mihomo core version ${version}`)
 
     const plat = platform()
