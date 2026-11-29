@@ -18,7 +18,7 @@ const UpdaterButton: React.FC<Props> = (props) => {
   const { autoCheckUpdate = false, silentUpdate = true, useWindowFrame = false } = appConfig || {}
   const [openModal, setOpenModal] = useState(false)
   const silentUpdateInProgress = useRef(false)
-  const { data: latest } = useSWR(
+  const { data: latest, mutate } = useSWR(
     autoCheckUpdate ? 'checkUpdate' : undefined,
     autoCheckUpdate ? checkUpdate : (): undefined => {},
     {
@@ -26,16 +26,23 @@ const UpdaterButton: React.FC<Props> = (props) => {
     }
   )
   const canSilentlyUpdate = platform === 'win32' || platform === 'darwin'
-  const shouldSilentlyUpdate = autoCheckUpdate && silentUpdate && canSilentlyUpdate
+  const shouldSilentlyUpdate =
+    autoCheckUpdate && silentUpdate && canSilentlyUpdate && !latest?.manualRetryRequired
 
   useEffect(() => {
     if (!latest || !shouldSilentlyUpdate || silentUpdateInProgress.current) return
 
     silentUpdateInProgress.current = true
-    void downloadAndInstallUpdate(latest.version).catch(() => {
+    void downloadAndInstallUpdate(latest.version, true).catch(() => {
       silentUpdateInProgress.current = false
+      if (latest.manualRetryRequired !== undefined) {
+        void mutate(
+          (current) => (current ? { ...current, manualRetryRequired: true } : current),
+          false
+        )
+      }
     })
-  }, [latest, shouldSilentlyUpdate])
+  }, [latest, shouldSilentlyUpdate, mutate])
 
   if (!latest || shouldSilentlyUpdate) return null
 
@@ -46,6 +53,7 @@ const UpdaterButton: React.FC<Props> = (props) => {
           <UpdaterModal
             version={latest.version}
             changelog={latest.changelog}
+            windowsInstaller={latest.manualRetryRequired !== undefined}
             onClose={() => {
               setOpenModal(false)
             }}
