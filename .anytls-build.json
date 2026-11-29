@@ -1,0 +1,17 @@
+{
+  "app_repository": "mihomo-party-org/clash-party",
+  "app_tag": "v2.0.5",
+  "upstream_commit": "74c3d65e67b615013d0ec0ab870b43964fa07673",
+  "core_repository": "aldington-david/mihomo",
+  "core_tag": "v1.19.34-r1",
+  "core_sha": "12e63f92a006236c7e81b116ec3a0398783618df",
+  "release_tag": "v2.0.5-anytls-v1.19.34-r5",
+  "fork_revision": 4,
+  "core_base_tag": "v1.19.34",
+  "core_revision": 1,
+  "package_revision": 5,
+  "overlay_commit": "33c9e944d17edff432069e7892c1e3aa2531ecd3",
+  "patch_sha256": "69deea727e3c69fd254db8aca916fc72650049a20848d122107bc368599f7013",
+  "recipe_sha256": "3aef3528c914ef5233835f9d298cbdaab7178a7749c0418a785497948f2a2600",
+  "macos_signing": "ad-hoc app / unsigned pkg, not notarized"
+}
