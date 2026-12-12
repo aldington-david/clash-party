@@ -2,7 +2,8 @@ import { copyFile, rm, writeFile } from 'fs/promises'
 import path from 'path'
 import { existsSync } from 'fs'
 import os from 'os'
-import { exec, execSync, spawn } from 'child_process'
+import { exec, execFile, execSync, spawn } from 'child_process'
+import { once } from 'events'
 import { promisify } from 'util'
 import { createHash } from 'crypto'
 import { app, shell } from 'electron'
@@ -24,6 +25,7 @@ const GITHUB_PROXIES = [
 ]
 
 let updateInstallPromise: Promise<void> | undefined
+let manualRetryRequired = false
 
 interface GitHubReleaseAsset {
   name: string
@@ -31,6 +33,7 @@ interface GitHubReleaseAsset {
 }
 
 interface GitHubRelease {
+  tag_name: string
   assets?: GitHubReleaseAsset[]
 }
 
@@ -71,13 +74,13 @@ function updaterProxy(mixedPort: number): UpdaterProxy {
 }
 
 async function getGitHubAssetSha256(
-  version: string,
+  tag: string,
   file: string,
   proxy: UpdaterProxy
 ): Promise<string> {
-  const releaseTag = encodeURIComponent(`v${version}`)
+  const releaseTag = encodeURIComponent(tag)
   const res = await chromeRequest.get<GitHubRelease>(
-    `https://api.github.com/repos/mihomo-party-org/mihomo-party/releases/tags/${releaseTag}`,
+    `https://api.github.com/repos/aldington-david/clash-party/releases/tags/${releaseTag}`,
     {
       headers: {
         Accept: 'application/vnd.github+json',
@@ -100,7 +103,7 @@ export async function checkUpdate(): Promise<IAppVersion | undefined> {
   const [{ 'mixed-port': mixedPort = DEFAULT_MIHOMO_PORTS.mixed }, { githubProxy = '' }] =
     await Promise.all([getControledMihomoConfig(), getAppConfig()])
   const githubUrl =
-    'https://github.com/mihomo-party-org/mihomo-party/releases/latest/download/latest.yml'
+    'https://github.com/aldington-david/clash-party/releases/latest/download/latest.yml'
   const res = await tryDownload(buildDownloadUrls(githubUrl, githubProxy), {
     headers: { 'Content-Type': 'application/octet-stream' },
     proxy: updaterProxy(mixedPort),
@@ -113,6 +116,11 @@ export async function checkUpdate(): Promise<IAppVersion | undefined> {
   }
   const currentVersion = app.getVersion()
   if (compareVersions(latest.version, currentVersion) > 0) {
+    if (process.platform === 'win32' && !isPortable()) {
+      latest.manualRetryRequired = manualRetryRequired
+    } else {
+      delete latest.manualRetryRequired
+    }
     return latest
   } else {
     return undefined
@@ -137,11 +145,16 @@ function compareVersions(a: string, b: string): number {
   return 0
 }
 
-export function downloadAndInstallUpdate(version: string): Promise<void> {
+export function downloadAndInstallUpdate(version: string, automatic = false): Promise<void> {
+  if (automatic && process.platform === 'win32' && !isPortable() && manualRetryRequired) {
+    return Promise.reject(new Error('Automatic update paused for this application session'))
+  }
   if (updateInstallPromise) return updateInstallPromise
 
-  updateInstallPromise = installUpdate(version).catch((error) => {
+  updateInstallPromise = installUpdate(version).catch(async (error) => {
+    if (process.platform === 'win32' && !isPortable()) manualRetryRequired = true
     updateInstallPromise = undefined
+    await appLogger.error('Failed to download or install update', error)
     throw error
   })
   return updateInstallPromise
@@ -150,7 +163,14 @@ export function downloadAndInstallUpdate(version: string): Promise<void> {
 async function installUpdate(version: string): Promise<void> {
   const [{ 'mixed-port': mixedPort = DEFAULT_MIHOMO_PORTS.mixed }, { githubProxy = '' }] =
     await Promise.all([getControledMihomoConfig(), getAppConfig()])
-  const githubBase = `https://github.com/mihomo-party-org/mihomo-party/releases/download/v${version}/`
+  const release = await chromeRequest.get<GitHubRelease>(
+    'https://api.github.com/repos/aldington-david/clash-party/releases/latest',
+    { responseType: 'json', timeout: 10000 }
+  )
+  const tag = release.data.tag_name
+  if (!tag?.startsWith(`v${version}-anytls-`))
+    throw new Error('The requested fork release is no longer latest; check for updates again')
+  const githubBase = `https://github.com/aldington-david/clash-party/releases/download/${encodeURIComponent(tag)}/`
   const fileMap = {
     'win32-x64': `clash-party-windows-${version}-x64-setup.exe`,
     'win32-ia32': `clash-party-windows-${version}-ia32-setup.exe`,
@@ -181,7 +201,7 @@ async function installUpdate(version: string): Promise<void> {
     if (!existsSync(path.join(dataDir(), file))) {
       let expectedHash: string
       try {
-        expectedHash = await getGitHubAssetSha256(version, file, proxy)
+        expectedHash = await getGitHubAssetSha256(tag, file, proxy)
       } catch (e) {
         await appLogger.warn(
           'Failed to get update SHA-256 from GitHub API, falling back to release checksum file',
@@ -219,50 +239,33 @@ async function installUpdate(version: string): Promise<void> {
       await writeFile(path.join(dataDir(), file), fileBuffer)
     }
     if (file.endsWith('.exe')) {
-      try {
-        const installerPath = path.join(dataDir(), file)
-        const installerArgs = ['/S', '--updated', '--force-run']
-        const isAdmin = await checkAdminPrivileges()
+      const installerPath = path.join(dataDir(), file)
+      const installerArgs = ['/S', '--updated', '--force-run']
+      const [{ tun }, isAdmin] = await Promise.all([
+        getControledMihomoConfig(),
+        checkAdminPrivileges()
+      ])
+      if (isAdmin && tun?.enable) installerArgs.push('--keep-tun-admin')
 
-        if (isAdmin) {
-          await appLogger.info('Running installer with existing admin privileges')
-          spawn(installerPath, installerArgs, {
-            detached: true,
-            stdio: 'ignore'
-          }).unref()
-        } else {
-          // 提升权限安装
-          const escapedPath = installerPath.replace(/'/g, "''")
-          const argsString = installerArgs.map((arg) => arg.replace(/'/g, "''")).join("', '")
-
-          const command = `powershell  -NoProfile -Command "Start-Process -FilePath '${escapedPath}' -ArgumentList '${argsString}' -Verb RunAs -WindowStyle Hidden"`
-
-          await appLogger.info('Starting installer with elevated privileges')
-
-          const execPromise = promisify(exec)
-          await execPromise(command, { windowsHide: true })
-
-          await appLogger.info('Installer started successfully with elevation')
-        }
-        app.quit()
-      } catch (installerError) {
-        await appLogger.error('Failed to start installer, trying fallback', installerError)
-
-        // Fallback: 尝试使用 shell.openPath 打开安装包
-        try {
-          await shell.openPath(path.join(dataDir(), file))
-          await appLogger.info('Opened installer with shell.openPath as fallback')
-        } catch (fallbackError) {
-          await appLogger.error('Fallback method also failed', fallbackError)
-          const installerErrorMessage =
-            installerError instanceof Error ? installerError.message : String(installerError)
-          const fallbackErrorMessage =
-            fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
-          throw new Error(
-            `Failed to execute installer: ${installerErrorMessage}. Fallback also failed: ${fallbackErrorMessage}`
-          )
-        }
+      if (isAdmin) {
+        const installer = spawn(installerPath, installerArgs, {
+          detached: true,
+          stdio: 'ignore'
+        })
+        await once(installer, 'spawn')
+        installer.unref()
+        await appLogger.info('Installer started with existing administrator privileges')
+      } else {
+        const quote = (value: string): string => `'${value.replace(/'/g, "''")}'`
+        const script = `try { Start-Process -FilePath ${quote(installerPath)} -ArgumentList ${installerArgs.map(quote).join(', ')} -Verb RunAs -WindowStyle Hidden -ErrorAction Stop } catch { exit 1 }`
+        await promisify(execFile)(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', script],
+          { windowsHide: true }
+        )
+        await appLogger.info('Installer started after elevation was approved')
       }
+      app.quit()
     }
     if (file.endsWith('.7z')) {
       await copyFile(path.join(resourcesFilesDir(), '7za.exe'), path.join(dataDir(), '7za.exe'))
@@ -292,7 +295,6 @@ async function installUpdate(version: string): Promise<void> {
       }
     }
   } catch (e) {
-    await appLogger.error('Failed to download or install update', e)
     await rm(path.join(dataDir(), file), { force: true }).catch((removeError) =>
       appLogger.warn('Failed to remove failed update file', removeError)
     )

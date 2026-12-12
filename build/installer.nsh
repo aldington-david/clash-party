@@ -83,3 +83,23 @@ FunctionEnd
   ${EndIf}
 !macroend
 !endif
+
+!ifndef BUILD_UNINSTALLER
+!macro customInstall
+  ${If} ${Silent}
+  ${AndIf} ${isUpdated}
+  ${AndIf} ${isForceRun}
+  ${AndIf} ${UAC_IsAdmin}
+    ${StdUtils.TestParameter} $R9 "keep-tun-admin"
+    ${If} $R9 == "true"
+      ClearErrors
+      Exec '"$appExe" --updated'
+      ${If} ${Errors}
+        DetailPrint "Clash Party was installed but could not be restarted with administrator privileges."
+        SetErrorLevel 2
+      ${EndIf}
+      Return
+    ${EndIf}
+  ${EndIf}
+!macroend
+!endif

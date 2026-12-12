@@ -12,15 +12,17 @@ import ReactMarkdown from 'react-markdown'
 import React, { useState, useEffect } from 'react'
 import { downloadAndInstallUpdate } from '@renderer/utils/ipc'
 import { useTranslation } from 'react-i18next'
+import { mutate } from 'swr'
 
 interface Props {
   version: string
   changelog: string
   onClose: () => void
+  windowsInstaller?: boolean
 }
 
 const UpdaterModal: React.FC<Props> = (props) => {
-  const { version, changelog, onClose } = props
+  const { version, changelog, onClose, windowsInstaller = false } = props
   const [downloading, setDownloading] = useState(false)
   const [progress, setProgress] = useState<{
     status: 'downloading' | 'verifying'
@@ -52,7 +54,7 @@ const UpdaterModal: React.FC<Props> = (props) => {
             size="sm"
             className="flex app-nodrag"
             onPress={() => {
-              open(`https://github.com/mihomo-party-org/mihomo-party/releases/tag/v${version}`)
+              open('https://github.com/aldington-david/clash-party/releases/latest')
             }}
           >
             {t('common.updater.goToDownload')}
@@ -104,6 +106,13 @@ const UpdaterModal: React.FC<Props> = (props) => {
                   await downloadAndInstallUpdate(version)
                   onClose()
                 } catch (e) {
+                  if (windowsInstaller) {
+                    void mutate<IAppVersion | undefined>(
+                      'checkUpdate',
+                      (current) => (current ? { ...current, manualRetryRequired: true } : current),
+                      false
+                    )
+                  }
                   toast.detailedError(String(e))
                 } finally {
                   setDownloading(false)
