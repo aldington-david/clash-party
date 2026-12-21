@@ -78,22 +78,20 @@ const legacy = loadConfig({
   silentStart: true,
   keep: 'value'
 })
-const migrated = await legacy.api.getAppConfig()
-assert.equal(legacy.api.getLegacyOperationMode(), 'simple')
-assert.equal(migrated.modeSelected, undefined)
-assert.equal(migrated.operationMode, undefined)
-assert.equal(migrated.core, 'mihomo')
-assert.equal(migrated.enableSmartCore, false)
-assert.equal(migrated.enableSmartOverride, false)
+const beforeMigration = await legacy.api.getAppConfig()
+assert.equal(beforeMigration.modeSelected, true)
+assert.equal(beforeMigration.operationMode, 'simple')
+assert.equal(beforeMigration.core, 'mihomo')
+assert.equal(beforeMigration.enableSmartCore, false)
+assert.equal(beforeMigration.enableSmartOverride, false)
 assert.equal(legacy.writes.at(-1).keep, 'value')
-assert.equal(legacy.writes.at(-1).modeSelected, undefined)
-assert.equal(legacy.writes.at(-1).operationMode, undefined)
-await legacy.api.getAppConfig(true)
-assert.equal(legacy.api.getLegacyOperationMode(), 'simple')
+assert.equal(legacy.writes.at(-1).modeSelected, true)
+assert.equal(legacy.writes.at(-1).operationMode, 'simple')
+assert.equal((await legacy.api.getAppConfig(true)).operationMode, 'simple')
 
 const fresh = loadConfig({ yamlMaxAliasCount: 'invalid' })
 const freshConfig = await fresh.api.getAppConfig()
-assert.equal(fresh.api.getLegacyOperationMode(), null)
+assert.equal(freshConfig.modeSelected, undefined)
 assert.equal(freshConfig.operationMode, undefined)
 assert.equal(freshConfig.yamlMaxAliasCount, shared.DEFAULT_YAML_MAX_ALIAS_COUNT)
 assert.match(freshConfig.mcpToken, /^[a-f0-9]{64}$/)
@@ -190,7 +188,7 @@ assert.deepEqual(messages, ['rendererFirstContentReady'])
 let lateListenerRan = false
 startup.onInitialContentReady(() => (lateListenerRan = true))
 assert.ok(lateListenerRan)
-console.log('v2.0.5 legacy migration capture, token/YAML limits, persistence and IPC checks passed')
+console.log('Legacy mode preservation, token/YAML limits, persistence and IPC checks passed')
 
 const clone = (value) => JSON.parse(JSON.stringify(value))
 const templates = (platform) =>
@@ -249,12 +247,7 @@ const savedApp = {
 }
 const retainedConfig = loadConfig(savedApp, defaultConfig)
 const retainedApp = await retainedConfig.api.getAppConfig()
-assert.equal(retainedConfig.api.getLegacyOperationMode(), savedApp.operationMode)
-assert.equal(retainedApp.operationMode, undefined)
-assert.equal(retainedApp.modeSelected, undefined)
-for (const [key, expected] of Object.entries(savedApp).filter(
-  ([key]) => !['operationMode', 'modeSelected'].includes(key)
-))
+for (const [key, expected] of Object.entries(savedApp))
   assert.deepEqual(clone(retainedApp[key]), expected, key)
 const queue = class {
   run(action) {
@@ -262,7 +255,6 @@ const queue = class {
   }
 }
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined }
-const localShared = loadModule('src/shared/local-config.ts')
 async function readControlled(input, exists = true) {
   const writes = []
   const config = loadModule('src/main/config/controledMihomo.ts', {
@@ -280,11 +272,6 @@ async function readControlled(input, exists = true) {
       atomicWriteFile: async (_, data) => writes.push(JSON.parse(data))
     },
     '../../shared/appConfig': shared,
-    '../../shared/local-config': localShared,
-    './profile': {
-      getProfileConfig: async () => ({ current: 'remote' }),
-      getProfileItem: async () => ({ type: 'remote' })
-    },
     './app': { getAppConfig: async () => ({}) }
   })
   return { config: await config.getControledMihomoConfig(), writes }
@@ -334,14 +321,12 @@ for (const [key, value] of Object.entries(savedCore.tun))
 
 const guard = loadModule('src/main/core/dnsOverrideGuard.ts', {
   crypto: { createHash },
-  electron: { dialog: {} },
-  i18next: { default: { t: (key) => key } },
   '../config': {},
   '../window': { mainWindow: null },
   '../utils/logger': { createLogger: () => logger },
-  '../../shared/appConfig': shared,
-  '../../shared/local-config': localShared
+  '../../shared/appConfig': shared
 })
+const coreLog = loadModule('src/main/core/coreLog.ts')
 const subscription = {
   proxies: [],
   'proxy-groups': [],
@@ -383,11 +368,10 @@ for (const config of [
     '../utils/age': {},
     '../../shared/appConfig': shared,
     '../utils/safeFile': { atomicWriteFile: async (_, data) => writes.push(JSON.parse(data)) },
-    '../local/service': {},
-    '../../shared/local-config': localShared,
+    './coreLog': coreLog,
     './dnsOverrideGuard': guard
   })
-  await factory.generateProfile(undefined, { updateRuntimeConfig: false })
+  const normal = await factory.generateProfile(undefined, { updateRuntimeConfig: false })
   const output = writes.at(-1)
   if (!config.controlDns) {
     assert.deepEqual(output.dns, subscription.dns)
@@ -400,7 +384,17 @@ for (const config of [
   assert.equal(output.tun.enable, false)
   assert.equal(output.tun.stack, 'mips')
   assert.equal(output.tun['strict-route'], true)
-  assert.equal(output['log-level'], 'info')
+  assert.equal(normal.effectiveLogLevel, 'silent')
+  assert.equal(normal.startupLogLevelOverridden, false)
+  assert.equal(output['log-level'], 'silent')
+  const startup = await factory.generateProfile(undefined, {
+    updateRuntimeConfig: false,
+    ensureStartupLogLevel: true
+  })
+  assert.equal(startup.effectiveLogLevel, 'silent')
+  assert.equal(startup.startupLogLevelOverridden, true)
+  assert.equal(writes.at(-1)['log-level'], 'info')
+  assert.equal(controlled['log-level'], 'silent')
 }
 
 const initSource = ts.createSourceFile(

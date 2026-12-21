@@ -61,11 +61,13 @@ jobs:
             runner: ubuntu-24.04
             arch: x64
             platform: linux
+            rust_target: x86_64-unknown-linux-musl
             legacy: 'false'
           - id: linux-arm64
             runner: ubuntu-24.04
             arch: arm64
             platform: linux
+            rust_target: aarch64-unknown-linux-musl
             legacy: 'false'
           - id: macos-arm64
             runner: macos-15
@@ -121,12 +123,31 @@ jobs:
         run: pnpm install --no-frozen-lockfile --ignore-scripts
       - name: Prepare Electron and native modules
         run: pnpm run postinstall
+      - name: Set up the Linux TUN helper toolchain
+        if: matrix.platform == 'linux'
+        run: |
+          rustup target add ${{ matrix.rust_target }}
+          sudo apt-get update
+          sudo apt-get install -y musl-tools gcc-aarch64-linux-gnu
       - name: Prepare pinned core and resources
+        env:
+          CLASH_PARTY_HELPER_STATIC_MUSL: '1'
         run: node scripts/prepare.mjs --${{ matrix.arch }}
       - name: Type check
         run: pnpm typecheck
       - name: Check core download integrity and legacy vault fallback
-        run: pnpm exec vitest run src/main/utils/github.test.ts src/main/resolve/plugin/vault.test.ts src/main/config/profile.test.ts src/main/core/profileUpdater.test.ts src/main/utils/init.local-migration.test.ts src/main/lifecycle.test.ts && node .anytls/test_source_compat.mjs
+        run: >
+          pnpm exec vitest run
+          src/main/utils/github.test.ts src/main/utils/dirs.test.ts
+          src/main/core/process.test.ts src/main/core/permissions.test.ts
+          src/main/core/manager.test.ts src/main/core/mihomoApi.test.ts
+          src/main/core/helperClient.test.ts src/main/core/launcher.test.ts
+          src/main/resolve/plugin/vault.test.ts src/main/resolve/autoUpdater.test.ts
+          src/main/resolve/substoreView.test.ts src/main/window.test.ts
+          src/main/config/profile.test.ts src/main/core/profileUpdater.test.ts
+          src/main/utils/init.local-migration.test.ts src/main/lifecycle.test.ts
+      - name: Check migration, defaults and source compatibility
+        run: node .anytls/test_source_compat.mjs
       - name: Verify Windows update handoff and retry behavior
         run: node .anytls/test_windows_update.mjs
       - name: Configure Linux package

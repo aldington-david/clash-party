@@ -58,15 +58,22 @@ repository active so the scheduled workflow is not disabled for inactivity.
 Run `python .anytls/check.py` to check fork sources and release input validation.
 Run `python .anytls/test_release.py` for offline rejection tests, including stale
 recipes, unexpected downloads, mismatched build provenance, and incomplete drafts.
-The structural patches currently target official v2.0.5. To check a fetched
+The structural patches currently target official v2.0.6. To check a fetched
 upstream commit before publishing, run `python .anytls/test_overlay_replay.py <ref>`.
 The build also runs `node .anytls/test_source_compat.mjs` against the patched tree:
-it checks legacy-mode capture and removal, MCP token and YAML-limit normalization,
+it checks legacy-mode preservation before migration, MCP token and YAML-limit normalization,
 persisted choices, Electron 22 IPC ownership/cleanup, and the upstream one-time
 first-content signal without launching Electron. The upstream local-profile
-migration tests cover old simple-mode data, existing local profiles, and fresh
+migration tests cover old mode cleanup, existing local profiles, and fresh
 installs before packaging. Approved defaults and subscription schedules are kept.
 The production app is never run by these checks.
+
+The Linux builds compile the upstream TUN helper for each target architecture.
+The helper still uses the protocol name `mihomo-specific`. The app stores the
+verified custom binary as `mihomo-anytls-specific` in the user data directory.
+Only the matching helper-managed core can sync an upgrade back to that directory.
+Electron 22 uses the existing Sub-Store iframe. Windows installers keep the
+electron-builder app check to avoid stopping other clients' cores by image name.
 
 ## 核心修订与 TFO 回退版
 

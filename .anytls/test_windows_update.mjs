@@ -550,6 +550,16 @@ await test('NSIS extension uses only the installed elevated update route and pre
     '26.15.7'
   )
   const section = readFileSync(path.join(builder, 'templates/nsis/installSection.nsh'), 'utf8')
+  const processCheck = readFileSync(
+    path.join(builder, 'templates/nsis/include/allowOnlyOneInstallerInstance.nsh'),
+    'utf8'
+  )
+  assert.doesNotMatch(script, /customCheckAppRunning|taskkill/i)
+  assert.match(section, /!insertmacro CHECK_APP_RUNNING[\s\S]+!insertmacro uninstallOldVersion/)
+  assert.match(processCheck, /!insertmacro _CHECK_APP_RUNNING/)
+  assert.ok(processCheck.includes("Path.StartsWith('$INSTDIR'"))
+  assert.ok(processCheck.includes('!insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}"'))
+  assert.ok(processCheck.includes('!insertmacro KILL_PROCESS "${APP_EXECUTABLE_FILENAME}"'))
   const hook = section.indexOf('!insertmacro customInstall')
   for (const instruction of [
     'StrCpy $appExe',
