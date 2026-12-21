@@ -13,7 +13,7 @@ import axios, { AxiosResponse } from 'axios'
 import { parse, stringify } from '../utils/yaml'
 import { defaultProfile } from '../utils/template'
 import { decryptAgeContent } from '../utils/age'
-import { DEFAULT_MIHOMO_PORTS } from '../../shared/appConfig'
+import { DEFAULT_MIHOMO_PORTS, DEFAULT_REMOTE_PROFILE_INTERVAL_MIN } from '../../shared/appConfig'
 import { subStorePort } from '../resolve/server'
 import { mihomoCloseAllConnections, mihomoHotReloadConfig } from '../core/mihomoApi'
 import { checkProfileConfig, restartCore, type CheckProfileOptions } from '../core/manager'
@@ -631,6 +631,7 @@ export async function createProfile(
   providerOptions?: LocalSubscriptionOptions['providerOptions']
 ): Promise<IProfileItem> {
   const id = item.id || new Date().getTime().toString(16)
+  const isNewRemote = item.type === 'remote' && !item.id
   const newItem: IProfileItem = {
     id,
     name: item.name || (item.type === 'remote' ? 'Remote File' : 'Local File'),
@@ -641,10 +642,10 @@ export async function createProfile(
     extra: item.extra,
     customHome: normalizeCustomHome(item.customHome),
     substore: item.substore || false,
-    interval: item.interval || 0,
+    interval: item.interval ?? (isNewRemote ? DEFAULT_REMOTE_PROFILE_INTERVAL_MIN : 0),
     override: item.override || [],
     useProxy: item.useProxy || false,
-    allowFixedInterval: item.allowFixedInterval || false,
+    allowFixedInterval: item.allowFixedInterval ?? isNewRemote,
     autoUpdate: item.autoUpdate ?? true,
     authToken: item.authToken,
     userAgent: item.userAgent,
@@ -733,7 +734,7 @@ export async function createProfile(
     if (isHttpUrl(headers['profile-web-page-url'])) {
       newItem.home = headers['profile-web-page-url']
     }
-    if (headers['profile-update-interval'] && !item.allowFixedInterval) {
+    if (headers['profile-update-interval'] && !newItem.allowFixedInterval) {
       const hours = Number(headers['profile-update-interval'])
       if (Number.isFinite(hours) && hours > 0) {
         newItem.interval = Math.min(Math.ceil(hours * 60), MAX_PROFILE_INTERVAL_MINUTES)

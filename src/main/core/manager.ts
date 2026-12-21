@@ -122,7 +122,7 @@ const tunOfflineMaxChecks = 5
 const tunDuplicateLineWindowMs = 500
 const coreStartupLogsConnectTimeoutMs = 1000
 const coreInitialProviderFallbackMs = 1500
-const coreProcessNames = ['mihomo', 'mihomo-alpha', 'mihomo-smart', 'mihomo-specific'] as const
+const coreProcessNames = ['mihomo', 'mihomo-anytls-specific'] as const
 const tailscaleAuthNotificationKeyPrefix = 'tailscale-auth:'
 
 interface TunErrorHandler {
@@ -175,6 +175,10 @@ interface CoreHookWaiter {
 
 export function hasCoreProcess(): boolean {
   return Boolean(activeLease?.isRunning())
+}
+
+export function getActiveHelperCore(): CoreProcessLease['helperCoreName'] {
+  return activeLease?.helperCoreName
 }
 
 export async function needsCoreRestartForTun(): Promise<boolean> {
@@ -447,7 +451,7 @@ export function initCoreWatcher(): void {
   coreWatcher = chokidar.watch(watchTargets, {})
   coreWatcher.on('unlinkDir', async (dirPath) => {
     if (process.platform === 'linux' && path.dirname(dirPath) === BLESSED_CORES_DIR) {
-      await syncUpgradedBlessedCore().catch((e) =>
+      await syncUpgradedBlessedCore(getActiveHelperCore()).catch((e) =>
         managerLogger.warn('Failed to sync self-upgraded blessed core', e)
       )
     }

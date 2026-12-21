@@ -42,7 +42,7 @@ const execPromise = promisify(exec)
 const execFilePromise = promisify(execFile)
 
 // 内核名称白名单：随包内核位于 sidecar，mihomo-specific 在 systemd 服务模式下经授权暂存至 /var/lib/clash-party/cores
-export const ALLOWED_CORES = ['mihomo', 'mihomo-alpha', 'mihomo-smart', 'mihomo-specific'] as const
+export const ALLOWED_CORES = ['mihomo', 'mihomo-specific'] as const
 type AllowedCore = (typeof ALLOWED_CORES)[number]
 type StopCoreBeforeAdminRestart = (force?: boolean) => Promise<void>
 
@@ -174,10 +174,10 @@ export async function isLinuxServiceCoreAuthorized(
 let syncUpgradeQueue: Promise<void> = Promise.resolve()
 let upgradeTempSeq = 0
 
-async function runBlessedCoreSync(): Promise<void> {
+async function runBlessedCoreSync(helperCore: HelperCoreName): Promise<void> {
   if (process.platform !== 'linux') return
   const { core = 'mihomo' } = await getAppConfig()
-  if (!isValidCoreName(core)) return
+  if (core !== helperCore || !isValidCoreName(core)) return
   const userPath = mihomoCorePath(core)
   const blessedPath = blessedCorePath(core)
   if (
@@ -208,8 +208,9 @@ async function runBlessedCoreSync(): Promise<void> {
   }
 }
 
-export function syncUpgradedBlessedCore(): Promise<void> {
-  const next = syncUpgradeQueue.then(runBlessedCoreSync, runBlessedCoreSync)
+export function syncUpgradedBlessedCore(helperCore: HelperCoreName | undefined): Promise<void> {
+  if (!helperCore) return Promise.resolve()
+  const next = syncUpgradeQueue.then(() => runBlessedCoreSync(helperCore))
   syncUpgradeQueue = next.then(
     () => undefined,
     () => undefined
@@ -295,8 +296,8 @@ async function checkElevatedPidFileCore(): Promise<boolean> {
 async function checkHighPrivilegeMihomoProcess(): Promise<boolean> {
   const mihomoExecutables =
     process.platform === 'win32'
-      ? ['mihomo.exe', 'mihomo-alpha.exe', 'mihomo-smart.exe']
-      : ['mihomo', 'mihomo-alpha', 'mihomo-smart']
+      ? ['mihomo.exe', 'mihomo-anytls-specific.exe']
+      : ['mihomo', 'mihomo-anytls-specific']
 
   try {
     if (process.platform === 'win32') {

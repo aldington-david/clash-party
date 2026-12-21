@@ -99,7 +99,7 @@ vi.mock('../utils/dirs', () => ({
   linuxHelperPath: () => '/test/helper/clash-party-helper',
   mihomoCoreDir: () => '/test/core',
   mihomoCorePath: (core = 'mihomo') =>
-    core === 'mihomo-specific' ? '/test/specific/mihomo-specific' : `/test/core/${core}`,
+    core === 'mihomo-specific' ? '/test/specific/mihomo-anytls-specific' : `/test/core/${core}`,
   mihomoProfileWorkDir: (id: string) => `/test/work/${id}`,
   mihomoTestDir: () => '/test/check',
   mihomoWorkConfigPath: (id: string) => `/test/work/${id}/config.yaml`,
@@ -1127,6 +1127,7 @@ describe('Linux Helper lifecycle, detach/attach, and TUN elevation restart', () 
       type: 'unix',
       socketPath: '/run/clash-party/core-1000/mihomo-1.sock'
     })
+    expect((await import('./manager')).getActiveHelperCore()).toBe('mihomo')
     await expect(needsCoreRestartForTun()).resolves.toBe(false)
 
     // Detach failure keeps active lease alive instead of orphaning streams
@@ -1189,6 +1190,7 @@ describe('Linux Helper lifecycle, detach/attach, and TUN elevation restart', () 
       socketPath: '/run/clash-party/core-1000/detached.sock'
     })
 
+    expect((await import('./manager')).getActiveHelperCore()).toBe('mihomo')
     await stopCore()
     expect(h.helperClient.stop).toHaveBeenCalledWith('detached-session-1', false, 4500)
 
@@ -1209,6 +1211,7 @@ describe('Linux Helper lifecycle, detach/attach, and TUN elevation restart', () 
     expect(h.helperClient.stop).toHaveBeenCalledWith('detached-session-1')
     emitApiReady(coreProcs[0])
     await mismatchReady
+    expect((await import('./manager')).getActiveHelperCore()).toBeUndefined()
     await stopCore()
   })
 
