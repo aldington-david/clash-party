@@ -62,6 +62,9 @@ const h = vi.hoisted(() => ({
   getControledMihomoConfig: vi.fn(),
   clearTailscaleAuthNotifications: vi.fn(),
   generateProfile: vi.fn(),
+  axiosPost: vi.fn(),
+  helperCore: vi.fn(),
+  syncUpgradedBlessedCore: vi.fn().mockResolvedValue(undefined),
   axiosPut: vi.fn(),
   axiosPatch: vi.fn(),
   needsCoreRestartForTun: vi.fn(),
@@ -73,6 +76,7 @@ vi.mock('axios', () => ({
     create: (config: Record<string, unknown>) => {
       h.axiosConfigs.push(config)
       return {
+        post: h.axiosPost,
         put: h.axiosPut,
         patch: h.axiosPatch,
         interceptors: { response: { use: vi.fn() } }
@@ -132,7 +136,8 @@ vi.mock('./manager', () => ({
   hasCoreProcess: () => true,
   needsCoreRestartForTun: h.needsCoreRestartForTun,
   restartCore: h.restartCore,
-  syncUpgradedBlessedCore: vi.fn().mockResolvedValue(undefined)
+  getActiveHelperCore: h.helperCore,
+  syncUpgradedBlessedCore: h.syncUpgradedBlessedCore
 }))
 
 beforeEach(() => {
@@ -157,6 +162,21 @@ afterEach(async () => {
   stopMihomoLogs()
   setProcessCoreLogAttached(false)
 })
+
+it.each([undefined, 'mihomo-specific'])(
+  'keeps the original helper ownership across /upgrade for %s',
+  async (helperCore) => {
+    const { mihomoUpgrade } = await import('./mihomoApi')
+    h.helperCore.mockReturnValue(helperCore)
+    h.syncUpgradedBlessedCore.mockClear()
+    h.axiosPost.mockImplementationOnce(async () => {
+      h.helperCore.mockReturnValue(helperCore ? undefined : 'mihomo')
+    })
+    await mihomoUpgrade()
+    expect(h.axiosPost).toHaveBeenCalledWith('/upgrade', undefined, { timeout: 90000 })
+    expect(h.syncUpgradedBlessedCore).toHaveBeenCalledWith(helperCore)
+  }
+)
 
 describe('mihomoLogs observer subscription and renderer filtering', () => {
   it('subscribes at info+ when user level is silent/warning/error so Tailscale and TUN observers still receive events', async () => {

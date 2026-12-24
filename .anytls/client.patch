@@ -1,0 +1,1496 @@
+diff --git a/.gitignore b/.gitignore
+index bf9f4de4..d69b9f95 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -13,3 +13,10 @@ CLAUDE.md
+ agent.md
+ tsconfig.node.tsbuildinfo
+ services/helper/target
++.cache/
++build-source/
++release-assets/
++core-build-info.json
++release-notes.md
++__pycache__/
++.localpycache/
+diff --git a/electron-builder.yml b/electron-builder.yml
+index 5fa87a2c..42f77183 100644
+--- a/electron-builder.yml
++++ b/electron-builder.yml
+@@ -6,6 +6,9 @@ files:
+   - 'out/**/*'
+   - 'resources/*.png'
+   - '!services/**'
++  - '!.anytls/*'
++  - '!.anytls-build.json'
++  - '!core-build-info.json'
+   - '!**/*.map'
+   - '!**/*.{ts,tsx,mts,cts}'
+   - '!**/*.{test,spec}.{js,cjs,mjs,jsx}'
+@@ -37,7 +40,6 @@ win:
+     - '!node_modules/file-icon{,/**}'
+   target:
+     - nsis
+-    - 7z
+   artifactName: clash-party-windows-${version}-${arch}-portable.${ext}
+ nsis:
+   artifactName: clash-party-windows-${version}-${arch}-setup.${ext}
+@@ -55,7 +57,8 @@ mac:
+     - from: './build/pkg-scripts/party.mihomo.helper.plist'
+       to: 'files/party.mihomo.helper.plist'
+   entitlementsInherit: build/entitlements.mac.plist
+-  hardenedRuntime: true
++  identity: '-'
++  hardenedRuntime: false
+   gatekeeperAssess: false
+   extendInfo:
+     - NSCameraUsageDescription: Application requests access to the device's camera.
+@@ -93,9 +96,6 @@ linux:
+       Icon: mihomo-party
+   target:
+     - deb
+-    - rpm
+-    - pacman
+-    - tar.gz
+   maintainer: mihomo-party-org
+   category: Utility
+   artifactName: clash-party-linux-${version}-${arch}.${ext}
+diff --git a/scripts/prepare.mjs b/scripts/prepare.mjs
+index 0498f7e2..04d12d5f 100644
+--- a/scripts/prepare.mjs
++++ b/scripts/prepare.mjs
+@@ -1,4 +1,5 @@
+ import fs from 'fs'
++import { createHash } from 'crypto'
+ import AdmZip from 'adm-zip'
+ import path from 'path'
+ import zlib from 'zlib'
+@@ -27,171 +28,37 @@ function resolveTargetArch() {
+ }
+ const arch = resolveTargetArch()
+ 
+-/* ======= mihomo alpha======= */
+-const MIHOMO_ALPHA_VERSION_URL =
+-  'https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha/version.txt'
+-const MIHOMO_ALPHA_URL_PREFIX = `https://github.com/MetaCubeX/mihomo/releases/download/Prerelease-Alpha`
+-let MIHOMO_ALPHA_VERSION
+-
+-const MIHOMO_ALPHA_MAP = {
+-  'win32-x64': 'mihomo-windows-amd64-compatible',
+-  'win32-ia32': 'mihomo-windows-386',
+-  'win32-arm64': 'mihomo-windows-arm64',
+-  'darwin-x64': 'mihomo-darwin-amd64-compatible',
+-  'darwin-arm64': 'mihomo-darwin-arm64',
+-  'linux-x64': 'mihomo-linux-amd64-compatible',
+-  'linux-arm64': 'mihomo-linux-arm64'
+-}
+-
+-// Fetch the latest alpha release version from the version.txt file
+-async function getLatestAlphaVersion() {
+-  try {
+-    const response = await fetch(MIHOMO_ALPHA_VERSION_URL, {
+-      method: 'GET'
+-    })
+-    let v = await response.text()
+-    MIHOMO_ALPHA_VERSION = v.trim() // Trim to remove extra whitespaces
+-    console.log(`Latest alpha version: ${MIHOMO_ALPHA_VERSION}`)
+-  } catch (error) {
+-    console.error('Error fetching latest alpha version:', error.message)
+-    process.exit(1)
+-  }
+-}
+-
+-/* ======= mihomo smart ======= */
+-const MIHOMO_SMART_VERSION_URL =
+-  'https://github.com/vernesong/mihomo/releases/download/Prerelease-Alpha/version.txt'
+-const MIHOMO_SMART_URL_PREFIX = `https://github.com/vernesong/mihomo/releases/download/Prerelease-Alpha`
+-let MIHOMO_SMART_VERSION
+-
+-const MIHOMO_SMART_MAP = {
+-  'win32-x64': 'mihomo-windows-amd64-v2-go120',
+-  'win32-ia32': 'mihomo-windows-386-go120',
+-  'win32-arm64': 'mihomo-windows-arm64',
+-  'darwin-x64': 'mihomo-darwin-amd64-v2-go120',
+-  'darwin-arm64': 'mihomo-darwin-arm64',
+-  'linux-x64': 'mihomo-linux-amd64-v2-go120',
+-  'linux-arm64': 'mihomo-linux-arm64'
+-}
+-
+-async function getLatestSmartVersion() {
+-  try {
+-    const response = await fetch(MIHOMO_SMART_VERSION_URL, {
+-      method: 'GET'
+-    })
+-    let v = await response.text()
+-    MIHOMO_SMART_VERSION = v.trim() // Trim to remove extra whitespaces
+-    console.log(`Latest smart version: ${MIHOMO_SMART_VERSION}`)
+-  } catch (error) {
+-    console.error('Error fetching latest smart version:', error.message)
+-    process.exit(1)
+-  }
+-}
+-
+-/* ======= mihomo release ======= */
+-const MIHOMO_VERSION_URL =
+-  'https://github.com/MetaCubeX/mihomo/releases/latest/download/version.txt'
+-const MIHOMO_URL_PREFIX = `https://github.com/MetaCubeX/mihomo/releases/download`
+-let MIHOMO_VERSION
+-
++/* This fork bundles only the pinned AnyTLS + REALITY stable core. */
++const { core_tag: MIHOMO_VERSION } = JSON.parse(fs.readFileSync('.anytls-build.json', 'utf8'))
++if (!/^v\d+\.\d+\.\d+(?:-r[1-9]\d*)?$/.test(MIHOMO_VERSION))
++  throw new Error('Invalid pinned core tag')
++const MIHOMO_URL_PREFIX = 'https://github.com/aldington-david/mihomo/releases/download'
+ const MIHOMO_MAP = {
+   'win32-x64': 'mihomo-windows-amd64-compatible',
+-  'win32-ia32': 'mihomo-windows-386',
+-  'win32-arm64': 'mihomo-windows-arm64',
+   'darwin-x64': 'mihomo-darwin-amd64-compatible',
+   'darwin-arm64': 'mihomo-darwin-arm64',
+   'linux-x64': 'mihomo-linux-amd64-compatible',
+   'linux-arm64': 'mihomo-linux-arm64'
+ }
+-
+-// Fetch the latest release version from the version.txt file
+-async function getLatestReleaseVersion() {
+-  try {
+-    const response = await fetch(MIHOMO_VERSION_URL, {
+-      method: 'GET'
+-    })
+-    let v = await response.text()
+-    MIHOMO_VERSION = v.trim() // Trim to remove extra whitespaces
+-    console.log(`Latest release version: ${MIHOMO_VERSION}`)
+-  } catch (error) {
+-    console.error('Error fetching latest release version:', error.message)
+-    process.exit(1)
+-  }
+-}
+-
+-/*
+- * check available
+- */
+-if (!MIHOMO_MAP[`${platform}-${arch}`]) {
+-  throw new Error(`unsupported platform "${platform}-${arch}"`)
+-}
+-
+-if (!MIHOMO_ALPHA_MAP[`${platform}-${arch}`]) {
+-  throw new Error(`unsupported platform "${platform}-${arch}"`)
+-}
+-
+-if (!MIHOMO_SMART_MAP[`${platform}-${arch}`]) {
+-  throw new Error(`unsupported platform "${platform}-${arch}"`)
+-}
+-
+-/**
+- * core info
+- */
+-function MihomoAlpha() {
+-  const name = MIHOMO_ALPHA_MAP[`${platform}-${arch}`]
+-  const isWin = platform === 'win32'
+-  const urlExt = isWin ? 'zip' : 'gz'
+-  const downloadURL = `${MIHOMO_ALPHA_URL_PREFIX}/${name}-${MIHOMO_ALPHA_VERSION}.${urlExt}`
+-  const exeFile = `${name}${isWin ? '.exe' : ''}`
+-  const zipFile = `${name}-${MIHOMO_ALPHA_VERSION}.${urlExt}`
+-
+-  return {
+-    name: 'mihomo-alpha',
+-    targetFile: `mihomo-alpha${isWin ? '.exe' : ''}`,
+-    exeFile,
+-    zipFile,
+-    downloadURL
+-  }
+-}
+-
+ function mihomo() {
+-  const name = MIHOMO_MAP[`${platform}-${arch}`]
++  let name = MIHOMO_MAP[`${platform}-${arch}`]
++  if (!name) throw new Error(`unsupported platform "${platform}-${arch}"`)
++  if (platform === 'win32' && process.env.LEGACY_BUILD === 'true') name += '-go120'
+   const isWin = platform === 'win32'
+-  const urlExt = isWin ? 'zip' : 'gz'
+-  const downloadURL = `${MIHOMO_URL_PREFIX}/${MIHOMO_VERSION}/${name}-${MIHOMO_VERSION}.${urlExt}`
+-  const exeFile = `${name}${isWin ? '.exe' : ''}`
+-  const zipFile = `${name}-${MIHOMO_VERSION}.${urlExt}`
+-
++  const zipFile = `${name}-${MIHOMO_VERSION}.${isWin ? 'zip' : 'gz'}`
+   return {
+     name: 'mihomo',
+     targetFile: `mihomo${isWin ? '.exe' : ''}`,
+-    exeFile,
++    exeFile: `${name}${isWin ? '.exe' : ''}`,
+     zipFile,
+-    downloadURL
+-  }
+-}
+-
+-function mihomoSmart() {
+-  const name = MIHOMO_SMART_MAP[`${platform}-${arch}`]
+-  const isWin = platform === 'win32'
+-  const urlExt = isWin ? 'zip' : 'gz'
+-  const downloadURL = `${MIHOMO_SMART_URL_PREFIX}/${name}-${MIHOMO_SMART_VERSION}.${urlExt}`
+-  const exeFile = `${name}${isWin ? '.exe' : ''}`
+-  const zipFile = `${name}-${MIHOMO_SMART_VERSION}.${urlExt}`
+-
+-  return {
+-    name: 'mihomo-smart',
+-    targetFile: `mihomo-smart${isWin ? '.exe' : ''}`,
+-    exeFile,
+-    zipFile,
+-    downloadURL
++    downloadURL: `${MIHOMO_URL_PREFIX}/${MIHOMO_VERSION}/${zipFile}`
+   }
+ }
+ /**
+  * download sidecar and rename
+  */
+ async function resolveSidecar(binInfo) {
+-  const { name, targetFile, zipFile, exeFile, downloadURL } = binInfo
++  const { name, targetFile, zipFile, downloadURL } = binInfo
+ 
+   const sidecarDir = path.join(cwd, 'extra', 'sidecar')
+   const sidecarPath = path.join(sidecarDir, targetFile)
+@@ -202,7 +69,6 @@ async function resolveSidecar(binInfo) {
+   }
+   const tempDir = path.join(TEMP_DIR, name)
+   const tempZip = path.join(tempDir, zipFile)
+-  const tempExe = path.join(tempDir, exeFile)
+ 
+   fs.mkdirSync(tempDir, { recursive: true })
+   try {
+@@ -210,13 +76,36 @@ async function resolveSidecar(binInfo) {
+       await downloadFile(downloadURL, tempZip)
+     }
+ 
++    const checksums = await fetch(`${MIHOMO_URL_PREFIX}/${MIHOMO_VERSION}/sha256sum.txt`)
++    if (!checksums.ok) throw new Error(`Cannot fetch core checksums: ${checksums.status}`)
++    const expected = (await checksums.text())
++      .split('\n')
++      .map((line) => line.trim().split(/\s+/))
++      .find((fields) => fields[1]?.replace(/^\*/, '') === zipFile)?.[0]
++    const actual = createHash('sha256').update(fs.readFileSync(tempZip)).digest('hex')
++    if (!expected || actual !== expected.toLowerCase()) throw new Error('Core checksum mismatch')
++    fs.writeFileSync(
++      'core-build-info.json',
++      JSON.stringify(
++        {
++          repository: 'aldington-david/mihomo',
++          tag: MIHOMO_VERSION,
++          asset: zipFile,
++          sha256: actual
++        },
++        null,
++        2
++      )
++    )
++
+     if (zipFile.endsWith('.zip')) {
+       const zip = new AdmZip(tempZip)
+-      zip.getEntries().forEach((entry) => {
+-        console.log(`[DEBUG]: "${name}" entry name`, entry.entryName)
+-      })
+-      zip.extractAllTo(tempDir, true)
+-      fs.renameSync(tempExe, sidecarPath)
++      const entries = zip
++        .getEntries()
++        .filter((entry) => !entry.isDirectory && /^mihomo[^/\\]*\.exe$/.test(entry.entryName))
++      if (entries.length !== 1)
++        throw new Error('Core ZIP must contain exactly one mihomo executable')
++      fs.writeFileSync(sidecarPath, entries[0].getData())
+       console.log(`[INFO]: "${name}" unzip finished`)
+     } else if (zipFile.endsWith('.tgz')) {
+       // tgz
+@@ -484,21 +373,7 @@ const resolveFont = async () => {
+ }
+ 
+ const tasks = [
+-  {
+-    name: 'mihomo-alpha',
+-    func: () => getLatestAlphaVersion().then(() => resolveSidecar(MihomoAlpha())),
+-    retry: 5
+-  },
+-  {
+-    name: 'mihomo',
+-    func: () => getLatestReleaseVersion().then(() => resolveSidecar(mihomo())),
+-    retry: 5
+-  },
+-  {
+-    name: 'mihomo-smart',
+-    func: () => getLatestSmartVersion().then(() => resolveSidecar(mihomoSmart())),
+-    retry: 5
+-  },
++  { name: 'mihomo', func: () => resolveSidecar(mihomo()), retry: 5 },
+   { name: 'mmdb', func: resolveMmdb, retry: 5 },
+   { name: 'metadb', func: resolveMetadb, retry: 5 },
+   { name: 'geosite', func: resolveGeosite, retry: 5 },
+diff --git a/src/main/config/app.ts b/src/main/config/app.ts
+index a610a544..c1fe5f05 100644
+--- a/src/main/config/app.ts
++++ b/src/main/config/app.ts
+@@ -41,6 +41,9 @@ export async function getAppConfig(force = false): Promise<IAppConfig> {
+       const data = await readFile(appConfigPath(), 'utf-8')
+       const parsedConfig = parse(data)
+       const mergedConfig = deepMerge(cloneDefaultConfig(), parsedConfig || {})
++      mergedConfig.enableSmartCore = false
++      mergedConfig.enableSmartOverride = false
++      if (mergedConfig.core !== 'mihomo-specific') mergedConfig.core = 'mihomo'
+       mergedConfig.maxLogFileSize = normalizeMaxLogFileSizeMB(mergedConfig.maxLogFileSize)
+       mergedConfig.yamlMaxAliasCount = normalizeYamlMaxAliasCount(mergedConfig.yamlMaxAliasCount)
+       ensureMcpToken(mergedConfig)
+@@ -79,6 +82,9 @@ async function writeAppConfig(
+     if (replaceNameserverPolicy) {
+       nextConfig.nameserverPolicy = patch.nameserverPolicy ?? {}
+     }
++    nextConfig.enableSmartCore = false
++    nextConfig.enableSmartOverride = false
++    if (nextConfig.core !== 'mihomo-specific') nextConfig.core = 'mihomo'
+     nextConfig.maxLogFileSize = normalizeMaxLogFileSizeMB(nextConfig.maxLogFileSize)
+     nextConfig.yamlMaxAliasCount = normalizeYamlMaxAliasCount(nextConfig.yamlMaxAliasCount)
+     ensureMcpToken(nextConfig)
+diff --git a/src/main/core/launcher.ts b/src/main/core/launcher.ts
+index b31af807..3ffb278e 100644
+--- a/src/main/core/launcher.ts
++++ b/src/main/core/launcher.ts
+@@ -30,6 +30,7 @@ export interface CoreStopOptions {
+ 
+ export interface CoreProcessLease {
+   readonly owner: 'direct' | 'helper'
++  readonly helperCoreName?: HelperCoreName
+   readonly pid: number | undefined
+   readonly controller: ControllerEndpoint
+   isRunning(): boolean
+@@ -265,6 +266,7 @@ function createHelperCoreLease(
+   sessionId: string,
+   pid: number,
+   controller: ControllerEndpoint,
++  helperCoreName: HelperCoreName,
+   initialAfter = 0
+ ): CoreProcessLease {
+   let running = true
+@@ -277,6 +279,7 @@ function createHelperCoreLease(
+ 
+   return {
+     owner: 'helper',
++    helperCoreName,
+     pid,
+     controller,
+     isRunning() {
+@@ -363,7 +366,13 @@ export async function launchHelperCore(params: HelperCoreLaunchParams): Promise<
+     safePath: params.safePath,
+     ageSecretKey: normalizedAgeKey
+   })
+-  return createHelperCoreLease(client, started.sessionId, started.pid, started.controller)
++  return createHelperCoreLease(
++    client,
++    started.sessionId,
++    started.pid,
++    started.controller,
++    params.coreName
++  )
+ }
+ 
+ export async function attachHelperCore(
+@@ -376,6 +385,7 @@ export async function attachHelperCore(
+     attached.sessionId,
+     attached.pid,
+     attached.controller,
++    session.coreName,
+     attached.lastSeq ?? 0
+   )
+ }
+diff --git a/src/main/core/manager.test.ts b/src/main/core/manager.test.ts
+index 2b0e0812..6df76f0c 100644
+--- a/src/main/core/manager.test.ts
++++ b/src/main/core/manager.test.ts
+@@ -99,7 +99,7 @@ vi.mock('../utils/dirs', () => ({
+   linuxHelperPath: () => '/test/helper/clash-party-helper',
+   mihomoCoreDir: () => '/test/core',
+   mihomoCorePath: (core = 'mihomo') =>
+-    core === 'mihomo-specific' ? '/test/specific/mihomo-specific' : `/test/core/${core}`,
++    core === 'mihomo-specific' ? '/test/specific/mihomo-anytls-specific' : `/test/core/${core}`,
+   mihomoProfileWorkDir: (id: string) => `/test/work/${id}`,
+   mihomoTestDir: () => '/test/check',
+   mihomoWorkConfigPath: (id: string) => `/test/work/${id}/config.yaml`,
+@@ -1127,6 +1127,7 @@ describe('Linux Helper lifecycle, detach/attach, and TUN elevation restart', ()
+       type: 'unix',
+       socketPath: '/run/clash-party/core-1000/mihomo-1.sock'
+     })
++    expect((await import('./manager')).getActiveHelperCore()).toBe('mihomo')
+     await expect(needsCoreRestartForTun()).resolves.toBe(false)
+ 
+     // Detach failure keeps active lease alive instead of orphaning streams
+@@ -1189,6 +1190,7 @@ describe('Linux Helper lifecycle, detach/attach, and TUN elevation restart', ()
+       socketPath: '/run/clash-party/core-1000/detached.sock'
+     })
+ 
++    expect((await import('./manager')).getActiveHelperCore()).toBe('mihomo')
+     await stopCore()
+     expect(h.helperClient.stop).toHaveBeenCalledWith('detached-session-1', false, 4500)
+ 
+@@ -1209,6 +1211,7 @@ describe('Linux Helper lifecycle, detach/attach, and TUN elevation restart', ()
+     expect(h.helperClient.stop).toHaveBeenCalledWith('detached-session-1')
+     emitApiReady(coreProcs[0])
+     await mismatchReady
++    expect((await import('./manager')).getActiveHelperCore()).toBeUndefined()
+     await stopCore()
+   })
+ 
+diff --git a/src/main/core/manager.ts b/src/main/core/manager.ts
+index 78aa6035..21c15ad1 100644
+--- a/src/main/core/manager.ts
++++ b/src/main/core/manager.ts
+@@ -122,7 +122,7 @@ const tunOfflineMaxChecks = 5
+ const tunDuplicateLineWindowMs = 500
+ const coreStartupLogsConnectTimeoutMs = 1000
+ const coreInitialProviderFallbackMs = 1500
+-const coreProcessNames = ['mihomo', 'mihomo-alpha', 'mihomo-smart', 'mihomo-specific'] as const
++const coreProcessNames = ['mihomo', 'mihomo-anytls-specific'] as const
+ const tailscaleAuthNotificationKeyPrefix = 'tailscale-auth:'
+ 
+ interface TunErrorHandler {
+@@ -177,6 +177,10 @@ export function hasCoreProcess(): boolean {
+   return Boolean(activeLease?.isRunning())
+ }
+ 
++export function getActiveHelperCore(): CoreProcessLease['helperCoreName'] {
++  return activeLease?.helperCoreName
++}
++
+ export async function needsCoreRestartForTun(): Promise<boolean> {
+   if (process.platform !== 'linux' || !hasCoreProcess()) return false
+   const { core = 'mihomo' } = await getAppConfig()
+@@ -447,7 +451,7 @@ export function initCoreWatcher(): void {
+   coreWatcher = chokidar.watch(watchTargets, {})
+   coreWatcher.on('unlinkDir', async (dirPath) => {
+     if (process.platform === 'linux' && path.dirname(dirPath) === BLESSED_CORES_DIR) {
+-      await syncUpgradedBlessedCore().catch((e) =>
++      await syncUpgradedBlessedCore(getActiveHelperCore()).catch((e) =>
+         managerLogger.warn('Failed to sync self-upgraded blessed core', e)
+       )
+     }
+diff --git a/src/main/core/mihomoApi.test.ts b/src/main/core/mihomoApi.test.ts
+index 8f483935..5871703e 100644
+--- a/src/main/core/mihomoApi.test.ts
++++ b/src/main/core/mihomoApi.test.ts
+@@ -62,6 +62,9 @@ const h = vi.hoisted(() => ({
+   getControledMihomoConfig: vi.fn(),
+   clearTailscaleAuthNotifications: vi.fn(),
+   generateProfile: vi.fn(),
++  axiosPost: vi.fn(),
++  helperCore: vi.fn(),
++  syncUpgradedBlessedCore: vi.fn().mockResolvedValue(undefined),
+   axiosPut: vi.fn(),
+   axiosPatch: vi.fn(),
+   needsCoreRestartForTun: vi.fn(),
+@@ -73,6 +76,7 @@ vi.mock('axios', () => ({
+     create: (config: Record<string, unknown>) => {
+       h.axiosConfigs.push(config)
+       return {
++        post: h.axiosPost,
+         put: h.axiosPut,
+         patch: h.axiosPatch,
+         interceptors: { response: { use: vi.fn() } }
+@@ -132,7 +136,8 @@ vi.mock('./manager', () => ({
+   hasCoreProcess: () => true,
+   needsCoreRestartForTun: h.needsCoreRestartForTun,
+   restartCore: h.restartCore,
+-  syncUpgradedBlessedCore: vi.fn().mockResolvedValue(undefined)
++  getActiveHelperCore: h.helperCore,
++  syncUpgradedBlessedCore: h.syncUpgradedBlessedCore
+ }))
+ 
+ beforeEach(() => {
+@@ -158,6 +163,21 @@ afterEach(async () => {
+   setProcessCoreLogAttached(false)
+ })
+ 
++it.each([undefined, 'mihomo-specific'])(
++  'keeps the original helper ownership across /upgrade for %s',
++  async (helperCore) => {
++    const { mihomoUpgrade } = await import('./mihomoApi')
++    h.helperCore.mockReturnValue(helperCore)
++    h.syncUpgradedBlessedCore.mockClear()
++    h.axiosPost.mockImplementationOnce(async () => {
++      h.helperCore.mockReturnValue(helperCore ? undefined : 'mihomo')
++    })
++    await mihomoUpgrade()
++    expect(h.axiosPost).toHaveBeenCalledWith('/upgrade', undefined, { timeout: 90000 })
++    expect(h.syncUpgradedBlessedCore).toHaveBeenCalledWith(helperCore)
++  }
++)
++
+ describe('mihomoLogs observer subscription and renderer filtering', () => {
+   it('subscribes at info+ when user level is silent/warning/error so Tailscale and TUN observers still receive events', async () => {
+     h.getControledMihomoConfig.mockResolvedValue({ 'log-level': 'silent' })
+diff --git a/src/main/core/mihomoApi.ts b/src/main/core/mihomoApi.ts
+index f5567a3d..0e6c544e 100644
+--- a/src/main/core/mihomoApi.ts
++++ b/src/main/core/mihomoApi.ts
+@@ -24,6 +24,7 @@ import { syncControlDnsAfterApply } from './dnsOverrideGuard'
+ import {
+   clearTailscaleAuthNotifications,
+   getMihomoControllerEndpoint,
++  getActiveHelperCore,
+   hasCoreProcess,
+   needsCoreRestartForTun,
+   restartCore,
+@@ -535,9 +536,11 @@ export const mihomoGroupDelay = async (group: string, url?: string): Promise<IMi
+ }
+ 
+ export const mihomoUpgrade = async (): Promise<void> => {
++  // The upgraded core can exit and clear its lease before the request returns.
++  const helperCore = getActiveHelperCore()
+   const instance = await getAxios()
+   await instance.post('/upgrade', undefined, { timeout: 90000 })
+-  await syncUpgradedBlessedCore().catch((e) =>
++  await syncUpgradedBlessedCore(helperCore).catch((e) =>
+     mihomoApiLogger.warn('Failed to sync self-upgraded blessed core', e)
+   )
+ }
+diff --git a/src/main/core/permissions.test.ts b/src/main/core/permissions.test.ts
+index d1e610a4..e602b6ad 100644
+--- a/src/main/core/permissions.test.ts
++++ b/src/main/core/permissions.test.ts
+@@ -70,7 +70,9 @@ vi.mock('../utils/dirs', () => ({
+   mihomoCoreDir: () => CORE_DIR,
+   specificCoreDir: () => SPECIFIC_CORE_DIR,
+   mihomoCorePath: (core: string) =>
+-    core === 'mihomo-specific' ? `${SPECIFIC_CORE_DIR}/mihomo-specific` : `${CORE_DIR}/${core}`
++    core === 'mihomo-specific'
++      ? `${SPECIFIC_CORE_DIR}/mihomo-anytls-specific`
++      : `${CORE_DIR}/${core}`
+ }))
+ vi.mock('../utils/logger', () => ({
+   managerLogger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }
+@@ -193,7 +195,7 @@ describe('grantTunPermissions', () => {
+   it('authorizes mihomo-specific on root-installed packages and stages helper + cores into /var/lib/clash-party for dev and user-owned installs', async () => {
+     setPlatform('linux')
+     mocks.getAppConfig.mockResolvedValue({ core: 'mihomo-specific' })
+-    const specificPath = `${SPECIFIC_CORE_DIR}/mihomo-specific`
++    const specificPath = `${SPECIFIC_CORE_DIR}/mihomo-anytls-specific`
+     const blessedHelperPath = '/var/lib/clash-party/clash-party-helper'
+     const blessedSpecificPath = '/var/lib/clash-party/cores/mihomo-specific'
+ 
+@@ -222,7 +224,7 @@ describe('grantTunPermissions', () => {
+           isFile: () => true,
+           isDirectory: () => false,
+           isSymbolicLink: () => false,
+-          uid: 1000,
++          uid: process.getuid?.() ?? 1000,
+           mode: 0o100755,
+           size: 16,
+           ino: 202,
+@@ -303,7 +305,7 @@ describe('grantTunPermissions', () => {
+           isFile: () => true,
+           isDirectory: () => false,
+           isSymbolicLink: () => false,
+-          uid: 1000,
++          uid: process.getuid?.() ?? 1000,
+           mode: 0o100755,
+           size: 16,
+           ino: 203,
+@@ -319,6 +321,11 @@ describe('grantTunPermissions', () => {
+       authorized: false,
+       serviceReady: true
+     })
++
++    await syncUpgradedBlessedCore(undefined)
++    await syncUpgradedBlessedCore('mihomo')
++    expect(mocks.copyFile).not.toHaveBeenCalled()
++    expect(mocks.rename).not.toHaveBeenCalled()
+     await grantTunPermissions()
+     expect(mocks.execFile).toHaveBeenCalledTimes(1)
+     expect(mocks.execFile.mock.calls[0][1]).toEqual([
+@@ -468,7 +475,7 @@ describe('grantTunPermissions', () => {
+     mocks.rename.mockImplementationOnce(async () => {
+       elfStable = selfUpgraded
+     })
+-    await Promise.all([syncUpgradedBlessedCore(), syncUpgradedBlessedCore()])
++    await Promise.all([syncUpgradedBlessedCore('mihomo'), syncUpgradedBlessedCore('mihomo')])
+     expect(mocks.copyFile).toHaveBeenCalledTimes(1)
+     expect(mocks.copyFile).toHaveBeenCalledWith(
+       blessedStablePath,
+@@ -777,7 +784,10 @@ describe('checkHighPrivilegeCore on Windows', () => {
+       mocks.execFile.mockImplementation(
+         (_file: string, args: string[], _options: unknown, cb: ExecCallback) => {
+           if (args.includes('/FI')) {
+-            cb(null, { stdout: '"mihomo-smart.exe","13848","Console","1","50,000 K"', stderr: '' })
++            cb(null, {
++              stdout: '"mihomo-anytls-specific.exe","13848","Console","1","50,000 K"',
++              stderr: ''
++            })
+           } else {
+             cb(new Error('Command failed: tasklist /FO CSV /NH'))
+           }
+diff --git a/src/main/core/permissions.ts b/src/main/core/permissions.ts
+index 50cf09b7..6f7e0a4a 100644
+--- a/src/main/core/permissions.ts
++++ b/src/main/core/permissions.ts
+@@ -42,7 +42,7 @@ const execPromise = promisify(exec)
+ const execFilePromise = promisify(execFile)
+ 
+ // 内核名称白名单：随包内核位于 sidecar，mihomo-specific 在 systemd 服务模式下经授权暂存至 /var/lib/clash-party/cores
+-export const ALLOWED_CORES = ['mihomo', 'mihomo-alpha', 'mihomo-smart', 'mihomo-specific'] as const
++export const ALLOWED_CORES = ['mihomo', 'mihomo-specific'] as const
+ type AllowedCore = (typeof ALLOWED_CORES)[number]
+ type StopCoreBeforeAdminRestart = (force?: boolean) => Promise<void>
+ 
+@@ -174,10 +174,10 @@ export async function isLinuxServiceCoreAuthorized(
+ let syncUpgradeQueue: Promise<void> = Promise.resolve()
+ let upgradeTempSeq = 0
+ 
+-async function runBlessedCoreSync(): Promise<void> {
++async function runBlessedCoreSync(helperCore: HelperCoreName): Promise<void> {
+   if (process.platform !== 'linux') return
+   const { core = 'mihomo' } = await getAppConfig()
+-  if (!isValidCoreName(core)) return
++  if (core !== helperCore || !isValidCoreName(core)) return
+   const userPath = mihomoCorePath(core)
+   const blessedPath = blessedCorePath(core)
+   if (
+@@ -208,8 +208,9 @@ async function runBlessedCoreSync(): Promise<void> {
+   }
+ }
+ 
+-export function syncUpgradedBlessedCore(): Promise<void> {
+-  const next = syncUpgradeQueue.then(runBlessedCoreSync, runBlessedCoreSync)
++export function syncUpgradedBlessedCore(helperCore: HelperCoreName | undefined): Promise<void> {
++  if (!helperCore) return Promise.resolve()
++  const next = syncUpgradeQueue.then(() => runBlessedCoreSync(helperCore))
+   syncUpgradeQueue = next.then(
+     () => undefined,
+     () => undefined
+@@ -295,8 +296,8 @@ async function checkElevatedPidFileCore(): Promise<boolean> {
+ async function checkHighPrivilegeMihomoProcess(): Promise<boolean> {
+   const mihomoExecutables =
+     process.platform === 'win32'
+-      ? ['mihomo.exe', 'mihomo-alpha.exe', 'mihomo-smart.exe']
+-      : ['mihomo', 'mihomo-alpha', 'mihomo-smart']
++      ? ['mihomo.exe', 'mihomo-anytls-specific.exe']
++      : ['mihomo', 'mihomo-anytls-specific']
+ 
+   try {
+     if (process.platform === 'win32') {
+diff --git a/src/main/core/process.test.ts b/src/main/core/process.test.ts
+index ac6aaead..fb076306 100644
+--- a/src/main/core/process.test.ts
++++ b/src/main/core/process.test.ts
+@@ -26,7 +26,8 @@ const tasklistOutput = [
+   '"MihomoTray.exe","1001","Console","1","10,000 K"',
+   '"mihomo.exe","1002","Console","1","20,000 K"',
+   '"mihomo.exe","1003","Console","1","20,000 K"',
+-  '"Mihomo-Smart.exe","1004","Console","1","20,000 K"',
++  '"Mihomo-AnyTLS-Specific.exe","1004","Console","1","20,000 K"',
++  '"mihomo-specific.exe","1007","Console","1","20,000 K"',
+   '"mihomo-helper.exe","1005","Console","1","20,000 K"',
+   '"mihomo.exe","1006","Services","0","20,000 K"'
+ ].join('\r\n')
+@@ -73,7 +74,7 @@ describe('cleanupWindowsNamedPipes', () => {
+     vi.useFakeTimers()
+     mockExecFile({
+       Id: 1004,
+-      Path: 'C:\\Program Files\\Clash Party\\resources\\sidecar\\mihomo-smart.exe'
++      Path: 'C:\\Program Files\\Clash Party\\resources\\sidecar\\mihomo-anytls-specific.exe'
+     })
+     killSpy.mockImplementation(() => true)
+     const cleanup = expect(cleanupWindowsNamedPipes()).rejects.toThrow(
+@@ -84,11 +85,14 @@ describe('cleanupWindowsNamedPipes', () => {
+     expect(terminatedPids()).toEqual([1004])
+   })
+ 
+-  it('only terminates bundled core executables', async () => {
++  it('only terminates bundled or custom core executables', async () => {
+     mockExecFile([
+       { Id: 1002, Path: 'C:\\Program Files\\Clash Party\\resources\\sidecar\\mihomo.exe' },
+       { Id: 1003, Path: 'D:\\tools\\mihomo\\mihomo.exe' },
+-      { Id: 1004, Path: 'c:\\program files\\clash party\\resources\\sidecar\\MIHOMO-SMART.EXE' },
++      {
++        Id: 1004,
++        Path: 'c:\\users\\alice\\appdata\\roaming\\mihomo-party\\cores\\MIHOMO-ANYTLS-SPECIFIC.EXE'
++      },
+       { Id: 1006, Path: null }
+     ])
+ 
+diff --git a/src/main/core/process.ts b/src/main/core/process.ts
+index 20ec3201..8e0f15e3 100644
+--- a/src/main/core/process.ts
++++ b/src/main/core/process.ts
+@@ -12,12 +12,7 @@ const execFilePromise = promisify(execFile)
+ // 常量
+ const CORE_READY_MAX_RETRIES = 30
+ const CORE_READY_RETRY_INTERVAL_MS = 100
+-const windowsCoreExecutables = [
+-  'mihomo.exe',
+-  'mihomo-alpha.exe',
+-  'mihomo-smart.exe',
+-  'mihomo-specific.exe'
+-]
++const windowsCoreExecutables = ['mihomo.exe', 'mihomo-anytls-specific.exe']
+ 
+ export async function cleanupSocketFile(): Promise<void> {
+   if (process.platform === 'win32') {
+@@ -114,10 +109,9 @@ async function findWindowsCorePids(timeout: number): Promise<number[]> {
+   }
+ 
+   const corePaths = windowsCoreExecutables.map((name) =>
+-    path.win32
+-      .resolve(name === 'mihomo-specific.exe' ? specificCoreDir() : mihomoCoreDir(), name)
+-      .toLowerCase()
++    path.win32.resolve(mihomoCoreDir(), name).toLowerCase()
+   )
++  corePaths.push(path.win32.resolve(specificCoreDir(), 'mihomo-anytls-specific.exe').toLowerCase())
+   const pids: number[] = []
+   for (const proc of Array.isArray(parsed) ? parsed : [parsed]) {
+     const { Id: pid, Path: exePath } = (proc ?? {}) as { Id?: unknown; Path?: unknown }
+diff --git a/src/main/lifecycle.ts b/src/main/lifecycle.ts
+index b85c2d9b..c1a45669 100644
+--- a/src/main/lifecycle.ts
++++ b/src/main/lifecycle.ts
+@@ -2,7 +2,8 @@ import { spawn, exec, execFileSync } from 'child_process'
+ import { promisify } from 'util'
+ import { stat } from 'fs/promises'
+ import { existsSync, readFileSync } from 'fs'
+-import { app, BaseWindow, powerMonitor } from 'electron'
++import * as electron from 'electron'
++import type { EventEmitter } from 'events'
+ import { stopCoreForExit, cleanupCoreWatcher } from './core/manager'
+ import { primeAdminPrivilegesCache } from './core/admin'
+ import { triggerSysProxy, disableSysProxySync } from './sys/sysproxy'
+@@ -13,6 +14,13 @@ import { appConfigPath, exePath } from './utils/dirs'
+ import { parse } from './utils/yaml'
+ import { saveMainWindowState } from './window'
+ 
++const { app, powerMonitor } = electron
++const BaseWindow = (
++  electron as typeof electron & {
++    BaseWindow?: new (options: Electron.BrowserWindowConstructorOptions) => EventEmitter
++  }
++).BaseWindow
++
+ export function customRelaunch(): void {
+   const script = `while kill -0 ${process.pid} 2>/dev/null; do
+   sleep 0.1
+@@ -99,7 +107,7 @@ function isWindowsElevatedSync(): boolean | null {
+   }
+ }
+ 
+-let sessionEndWindow: BaseWindow | null = null
++let sessionEndWindow: EventEmitter | null = null
+ 
+ export function setupAppLifecycle(): void {
+   let sysProxyDisabled = false
+diff --git a/src/main/resolve/autoUpdater.ts b/src/main/resolve/autoUpdater.ts
+index a8f17674..a30df385 100644
+--- a/src/main/resolve/autoUpdater.ts
++++ b/src/main/resolve/autoUpdater.ts
+@@ -31,6 +31,7 @@ interface GitHubReleaseAsset {
+ }
+ 
+ interface GitHubRelease {
++  tag_name: string
+   assets?: GitHubReleaseAsset[]
+ }
+ 
+@@ -71,11 +72,11 @@ function updaterProxy(mixedPort: number): UpdaterProxy {
+ }
+ 
+ async function getGitHubAssetSha256(
+-  version: string,
++  tag: string,
+   file: string,
+   proxy: UpdaterProxy
+ ): Promise<string> {
+-  const releaseTag = encodeURIComponent(`v${version}`)
++  const releaseTag = encodeURIComponent(tag)
+   const res = await chromeRequest.get<GitHubRelease>(
+     `https://api.github.com/repos/aldington-david/clash-party/releases/tags/${releaseTag}`,
+     {
+@@ -150,7 +151,14 @@ export function downloadAndInstallUpdate(version: string): Promise<void> {
+ async function installUpdate(version: string): Promise<void> {
+   const [{ 'mixed-port': mixedPort = DEFAULT_MIHOMO_PORTS.mixed }, { githubProxy = '' }] =
+     await Promise.all([getControledMihomoConfig(), getAppConfig()])
+-  const githubBase = `https://github.com/aldington-david/clash-party/releases/download/v${version}/`
++  const release = await chromeRequest.get<GitHubRelease>(
++    'https://api.github.com/repos/aldington-david/clash-party/releases/latest',
++    { responseType: 'json', timeout: 10000 }
++  )
++  const tag = release.data.tag_name
++  if (!tag?.startsWith(`v${version}-anytls-`))
++    throw new Error('The requested fork release is no longer latest; check for updates again')
++  const githubBase = `https://github.com/aldington-david/clash-party/releases/download/${encodeURIComponent(tag)}/`
+   const fileMap = {
+     'win32-x64': `clash-party-windows-${version}-x64-setup.exe`,
+     'win32-ia32': `clash-party-windows-${version}-ia32-setup.exe`,
+@@ -181,7 +189,7 @@ async function installUpdate(version: string): Promise<void> {
+     if (!existsSync(path.join(dataDir(), file))) {
+       let expectedHash: string
+       try {
+-        expectedHash = await getGitHubAssetSha256(version, file, proxy)
++        expectedHash = await getGitHubAssetSha256(tag, file, proxy)
+       } catch (e) {
+         await appLogger.warn(
+           'Failed to get update SHA-256 from GitHub API, falling back to release checksum file',
+diff --git a/src/main/resolve/plugin/vault.ts b/src/main/resolve/plugin/vault.ts
+index d7b995e3..9c40eb59 100644
+--- a/src/main/resolve/plugin/vault.ts
++++ b/src/main/resolve/plugin/vault.ts
+@@ -44,6 +44,8 @@ type OptionalAsyncSafeStorage = {
+   decryptStringAsync?: (encrypted: Buffer) => Promise<{ result: string; shouldReEncrypt: boolean }>
+ }
+ 
++const asyncStorage = safeStorage as typeof safeStorage & OptionalAsyncSafeStorage
++
+ const ENDPOINT_KEYS = ['enroll', 'challenge', 'config', 'revoke'] as const
+ 
+ // 写出前归一化：镜像 gateway.gateway = lastGood ?? gateways[0]，直到明确停止支持应用降级（§2.3）。
+@@ -169,7 +171,7 @@ async function linuxUsesFixedKey(mode: 'persistent-async' | 'persistent-sync'):
+   try {
+     const canary =
+       mode === 'persistent-async'
+-        ? await safeStorage.encryptStringAsync('plugin-vault-canary')
++        ? await asyncStorage.encryptStringAsync!('plugin-vault-canary')
+         : safeStorage.encryptString('plugin-vault-canary')
+     linuxFixedKeyBackend = canary.subarray(0, 3).toString('latin1') === FIXED_KEY_CIPHERTEXT_PREFIX
+     return linuxFixedKeyBackend
+@@ -180,7 +182,6 @@ async function linuxUsesFixedKey(mode: 'persistent-async' | 'persistent-sync'):
+ 
+ async function storageMode(): Promise<StorageMode> {
+   if (!linuxBackendIsSecure()) return 'memory'
+-  const asyncStorage = safeStorage as typeof safeStorage & OptionalAsyncSafeStorage
+   let mode: 'persistent-async' | 'persistent-sync' | undefined
+   if (
+     typeof asyncStorage.isAsyncEncryptionAvailable === 'function' &&
+@@ -219,7 +220,7 @@ export async function ensureVaultWritable(): Promise<void> {
+ 
+   try {
+     if (mode === 'persistent-async') {
+-      await safeStorage.encryptStringAsync('plugin-vault-preflight')
++      await asyncStorage.encryptStringAsync!('plugin-vault-preflight')
+     } else {
+       safeStorage.encryptString('plugin-vault-preflight')
+     }
+@@ -253,7 +254,7 @@ async function writeVaultRaw(id: string, vault: IPluginVault): Promise<void> {
+   try {
+     encrypted =
+       mode === 'persistent-async'
+-        ? await safeStorage.encryptStringAsync(JSON.stringify(vault))
++        ? await asyncStorage.encryptStringAsync!(JSON.stringify(vault))
+         : safeStorage.encryptString(JSON.stringify(vault))
+   } catch {
+     throw new VaultUnavailableError()
+@@ -274,7 +275,7 @@ export function writeVault(id: string, vault: IPluginVault, signal?: AbortSignal
+ 
+ async function bestEffortReEncrypt(id: string, vault: IPluginVault): Promise<void> {
+   try {
+-    const encrypted = await safeStorage.encryptStringAsync(JSON.stringify(vault))
++    const encrypted = await asyncStorage.encryptStringAsync!(JSON.stringify(vault))
+     await atomicWriteFile(pluginVaultPath(id), encrypted, { mode: 0o600 })
+   } catch (error) {
+     await logger.warn(`[PluginVault] Failed to rotate encrypted vault ${id}`, error)
+@@ -299,7 +300,7 @@ async function readVaultUnlocked(id: string, signal?: AbortSignal): Promise<Vaul
+     if (mode === 'persistent-sync' && signal?.aborted) return { kind: 'unavailable' }
+     const { result, shouldReEncrypt } =
+       mode === 'persistent-async'
+-        ? await safeStorage.decryptStringAsync(encrypted)
++        ? await asyncStorage.decryptStringAsync!(encrypted)
+         : { result: safeStorage.decryptString(encrypted), shouldReEncrypt: false }
+     const parsed = parseVault(JSON.parse(result))
+     if (!parsed) return { kind: 'invalid' }
+diff --git a/src/main/resolve/substoreView.test.ts b/src/main/resolve/substoreView.test.ts
+index d3bcac75..2b98bf1a 100644
+--- a/src/main/resolve/substoreView.test.ts
++++ b/src/main/resolve/substoreView.test.ts
+@@ -37,6 +37,7 @@ interface FakeWindow extends EventEmitter {
+ 
+ const h = vi.hoisted(() => ({
+   views: [] as FakeView[],
++  legacyElectron: false,
+   checkAdminPrivileges: vi.fn(),
+   openExternal: vi.fn(),
+   warn: vi.fn(),
+@@ -73,7 +74,9 @@ vi.mock('electron', async () => {
+   }
+ 
+   return {
+-    WebContentsView: FakeWebContentsView,
++    get WebContentsView() {
++      return h.legacyElectron ? undefined : FakeWebContentsView
++    },
+     shell: { openExternal: h.openExternal }
+   }
+ })
+@@ -134,6 +137,7 @@ beforeEach(() => {
+   hideSubStoreView()
+   vi.resetAllMocks()
+   h.views.length = 0
++  h.legacyElectron = false
+   h.port = 14122
+   h.mainWindow = createFakeWindow()
+   h.checkAdminPrivileges.mockResolvedValue(true)
+@@ -158,6 +162,14 @@ describe('shouldUseSubStoreNativeView', () => {
+     expect(h.checkAdminPrivileges).not.toHaveBeenCalled()
+   })
+ 
++  it('uses the existing embedded page on Electron 22 without a native view', async () => {
++    enableWindowsAdmin()
++    h.legacyElectron = true
++    await expect(shouldUseSubStoreNativeView()).resolves.toBe(false)
++    await expect(showSubStoreView(allowedUrl, defaultBounds)).resolves.toBe(false)
++    expect(h.views).toHaveLength(0)
++  })
++
+   it('delegates to the admin privilege check on Windows', async () => {
+     setPlatform('win32')
+     h.checkAdminPrivileges.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+diff --git a/src/main/resolve/substoreView.ts b/src/main/resolve/substoreView.ts
+index 61df7b1c..9e4875db 100644
+--- a/src/main/resolve/substoreView.ts
++++ b/src/main/resolve/substoreView.ts
+@@ -1,4 +1,5 @@
+-import { shell, WebContentsView, type BrowserWindow } from 'electron'
++import * as electron from 'electron'
++import { shell, type BrowserWindow } from 'electron'
+ import { checkAdminPrivileges } from '../core/admin'
+ import { createLogger } from '../utils/logger'
+ import { isHttpUrl } from '../utils/url'
+@@ -14,14 +15,26 @@ export type SubStoreViewBounds = {
+   height: number
+ }
+ 
+-let view: WebContentsView | null = null
+-let viewOwnerWindow: BrowserWindow | null = null
++// Electron 22 uses the renderer's existing iframe instead of a native view.
++type NativeView = {
++  webContents: Electron.WebContents
++  setBounds(bounds: SubStoreViewBounds): void
++  setVisible(visible: boolean): void
++}
++type ViewWindow = BrowserWindow & {
++  contentView: { addChildView(view: NativeView): void; removeChildView(view: NativeView): void }
++}
++const native = electron as typeof electron & {
++  WebContentsView: new (options: { webPreferences: Electron.WebPreferences }) => NativeView
++}
++let view: NativeView | null = null
++let viewOwnerWindow: ViewWindow | null = null
+ let ownerClosedListener: (() => void) | null = null
+ let loadedUrl = ''
+ let viewGeneration = 0
+ 
+ export async function shouldUseSubStoreNativeView(): Promise<boolean> {
+-  if (process.platform !== 'win32') return false
++  if (process.platform !== 'win32' || typeof native.WebContentsView !== 'function') return false
+   return await checkAdminPrivileges()
+ }
+ 
+@@ -72,8 +85,8 @@ function destroySubStoreView(): void {
+   }
+ }
+ 
+-function createSubStoreView(owner: BrowserWindow): WebContentsView {
+-  const newView = new WebContentsView({
++function createSubStoreView(owner: ViewWindow): NativeView {
++  const newView = new native.WebContentsView({
+     webPreferences: {
+       contextIsolation: true,
+       nodeIntegration: false,
+@@ -97,7 +110,7 @@ function createSubStoreView(owner: BrowserWindow): WebContentsView {
+ 
+   newView.webContents.on('will-navigate', (event) => {
+     if (view !== newView) return
+-    const targetUrl = event.url
++    const targetUrl = 'url' in event && typeof event.url === 'string' ? event.url : ''
+     if (isAllowedSubStoreUrl(targetUrl)) return
+     event.preventDefault()
+     if (isHttpUrl(targetUrl)) {
+@@ -129,7 +142,7 @@ export async function showSubStoreView(url: string, bounds: SubStoreViewBounds):
+   if (!isAllowedSubStoreUrl(url)) return false
+   if (!mainWindow || mainWindow.isDestroyed()) return false
+ 
+-  const owner = mainWindow
++  const owner = mainWindow as ViewWindow
+   if (view && viewOwnerWindow !== owner) {
+     destroySubStoreView()
+   }
+diff --git a/src/main/sys/autoRun.ts b/src/main/sys/autoRun.ts
+index 914da5dd..a5df5209 100644
+--- a/src/main/sys/autoRun.ts
++++ b/src/main/sys/autoRun.ts
+@@ -215,7 +215,9 @@ export async function enableAutoRun(): Promise<void> {
+   if (process.platform === 'darwin') {
+     await removeDarwinLegacyLoginItems()
+     app.setLoginItemSettings({ openAtLogin: true })
+-    const { openAtLogin, status } = app.getLoginItemSettings()
++    const { openAtLogin, status } = app.getLoginItemSettings() as Electron.LoginItemSettings & {
++      status?: string
++    }
+     if (!openAtLogin) {
+       throw new Error(`Failed to register login item${status ? ` (${status})` : ''}`)
+     }
+diff --git a/src/main/sys/misc.ts b/src/main/sys/misc.ts
+index dbb3e5bc..46ce76bc 100644
+--- a/src/main/sys/misc.ts
++++ b/src/main/sys/misc.ts
+@@ -86,7 +86,6 @@ export async function setupFirewall(): Promise<void> {
+   if (process.platform === 'win32') {
+     const rules = [
+       { name: 'mihomo', program: mihomoCorePath('mihomo') },
+-      { name: 'mihomo-alpha', program: mihomoCorePath('mihomo-alpha') },
+       { name: 'Mihomo Party', program: exePath() }
+     ]
+     for (const rule of rules) {
+diff --git a/src/main/utils/dirs.test.ts b/src/main/utils/dirs.test.ts
+index e0faf463..ba21fe58 100644
+--- a/src/main/utils/dirs.test.ts
++++ b/src/main/utils/dirs.test.ts
+@@ -161,7 +161,7 @@ describe('configureAppPaths', () => {
+ })
+ 
+ describe('mihomoCorePath for the specific-version core (#1269)', () => {
+-  const fileName = `mihomo-specific${process.platform === 'win32' ? '.exe' : ''}`
++  const fileName = `mihomo-anytls-specific${process.platform === 'win32' ? '.exe' : ''}`
+ 
+   beforeEach(() => {
+     // a packaged, unpacked app: the bundled sidecar is <appPath>/resources/sidecar
+@@ -173,11 +173,22 @@ describe('mihomoCorePath for the specific-version core (#1269)', () => {
+ 
+     expect(mihomoCoreDir()).toBe(path.join(tmpRoot, 'app', 'resources', 'sidecar'))
+     expect(specificCoreDir()).toBe(path.join(appDataDir, 'mihomo-party', 'cores'))
++    writeFixture(path.join(specificCoreDir(), fileName), 'custom')
+     expect(mihomoCorePath('mihomo-specific')).toBe(path.join(specificCoreDir(), fileName))
+     expect(path.dirname(mihomoCorePath('mihomo'))).toBe(mihomoCoreDir())
+     expect(path.dirname(mihomoCorePath('mihomo-smart'))).toBe(mihomoCoreDir())
+   })
+ 
++  it('ignores official cores and falls back to our stable bundle', async () => {
++    const { mihomoCorePath, mihomoCoreDir, specificCoreDir } = await import('./dirs')
++    const official = fileName.replace('-anytls', '')
++    writeFixture(path.join(specificCoreDir(), official), 'official')
++    writeFixture(path.join(mihomoCoreDir(), official), 'official')
++    expect(mihomoCorePath('mihomo-specific')).toBe(mihomoCorePath('mihomo'))
++    expect(mihomoCorePath('mihomo-smart')).toBe(mihomoCorePath('mihomo'))
++    expect(mihomoCorePath('mihomo-alpha')).toBe(mihomoCorePath('mihomo'))
++  })
++
+   it('keeps using a core an older version installed into the bundle until it is reinstalled', async () => {
+     const { mihomoCorePath, mihomoCoreDir, specificCoreDir } = await import('./dirs')
+     const legacyPath = path.join(mihomoCoreDir(), fileName)
+diff --git a/src/main/utils/dirs.ts b/src/main/utils/dirs.ts
+index 41e9486d..d4cdc8d3 100644
+--- a/src/main/utils/dirs.ts
++++ b/src/main/utils/dirs.ts
+@@ -138,18 +138,15 @@ export function specificCoreDir(): string {
+ 
+ export function mihomoCorePath(core: string): string {
+   const isWin = process.platform === 'win32'
+-  // 处理 Smart 内核
+-  if (core === 'mihomo-smart') {
+-    return path.join(mihomoCoreDir(), `mihomo-smart${isWin ? '.exe' : ''}`)
+-  }
+   if (core === 'mihomo-specific') {
+-    const fileName = `mihomo-specific${isWin ? '.exe' : ''}`
++    const fileName = `mihomo-anytls-specific${isWin ? '.exe' : ''}`
+     const corePath = path.join(specificCoreDir(), fileName)
++    if (existsSync(corePath)) return corePath
+     // 旧版本装在 sidecar 里、目录可写时装成功过的（便携版等）：重新安装前继续使用它
+     const legacyPath = path.join(mihomoCoreDir(), fileName)
+-    return !existsSync(corePath) && existsSync(legacyPath) ? legacyPath : corePath
++    if (existsSync(legacyPath)) return legacyPath
+   }
+-  return path.join(mihomoCoreDir(), `${core}${isWin ? '.exe' : ''}`)
++  return path.join(mihomoCoreDir(), `mihomo${isWin ? '.exe' : ''}`)
+ }
+ 
+ export function appConfigPath(): string {
+diff --git a/src/main/utils/github.test.ts b/src/main/utils/github.test.ts
+index e53e9923..f64cdbd1 100644
+--- a/src/main/utils/github.test.ts
++++ b/src/main/utils/github.test.ts
+@@ -7,6 +7,7 @@ import {
+   readFileSync,
+   rmSync
+ } from 'fs'
++import { createHash } from 'crypto'
+ import { tmpdir } from 'os'
+ import { join } from 'path'
+ import { gzipSync } from 'zlib'
+@@ -16,13 +17,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+ let testDir = ''
+ 
+ const mocks = vi.hoisted(() => ({
++  githubProxy: 'direct',
+   get: vi.fn(),
+   stopCore: vi.fn()
+ }))
+ 
+ vi.mock('./chromeRequest', () => ({ get: mocks.get }))
+ vi.mock('../core/manager', () => ({ stopCore: mocks.stopCore }))
+-vi.mock('../config', () => ({ getAppConfig: () => Promise.resolve({ githubProxy: 'direct' }) }))
++vi.mock('../config', () => ({
++  getAppConfig: () => Promise.resolve({ githubProxy: mocks.githubProxy })
++}))
+ vi.mock('./dirs', () => ({
+   specificCoreDir: () => join(testDir, 'data', 'cores'),
+   mihomoCoreDir: () => join(testDir, 'bundle', 'sidecar')
+@@ -32,7 +36,7 @@ vi.mock('./logger', () => ({
+ }))
+ 
+ const isWin = process.platform === 'win32'
+-const coreFile = `mihomo-specific${isWin ? '.exe' : ''}`
++const coreFile = `mihomo-anytls-specific${isWin ? '.exe' : ''}`
+ 
+ function archive(content: string): Buffer {
+   if (!isWin) return gzipSync(Buffer.from(content))
+@@ -41,7 +45,25 @@ function archive(content: string): Buffer {
+   return zip.toBuffer()
+ }
+ 
++function mockRelease(version: string, corrupt = false): void {
++  const payload = archive('core ' + version)
++  const hash = corrupt ? '0'.repeat(64) : createHash('sha256').update(payload).digest('hex')
++  const os = isWin ? 'windows' : process.platform
++  const arch = process.arch === 'x64' ? 'amd64-compatible' : process.arch
++  const suffix = isWin && process.env.LEGACY_BUILD === 'true' ? '-go120' : ''
++  const asset = `mihomo-${os}-${arch}${suffix}-${version}.${isWin ? 'zip' : 'gz'}`
++  const base = `https://github.com/aldington-david/mihomo/releases/download/${version}`
++  const prefix = mocks.githubProxy === 'direct' ? '' : mocks.githubProxy + '/'
++  mocks.get.mockImplementation(async (url: string) => {
++    if (url === `${prefix}${base}/${asset}`) return { status: 200, data: payload }
++    if (url === `${base}/sha256sum.txt`) return { status: 200, data: `${hash}  ${asset}\n` }
++    throw new Error('Unexpected download: ' + url)
++  })
++}
++
+ beforeEach(() => {
++  vi.stubGlobal('__LEGACY_BUILD__', process.env.LEGACY_BUILD === 'true')
++  mocks.githubProxy = 'direct'
+   testDir = mkdtempSync(join(tmpdir(), 'mihomo-party-github-test-'))
+   // the bundled sidecar is read-only for the user (root-owned app bundle on macOS/Linux)
+   const bundle = join(testDir, 'bundle', 'sidecar')
+@@ -51,13 +73,14 @@ beforeEach(() => {
+ })
+ 
+ afterEach(() => {
++  vi.unstubAllGlobals()
+   chmodSync(join(testDir, 'bundle', 'sidecar'), 0o755)
+   rmSync(testDir, { recursive: true, force: true })
+ })
+ 
+ describe('installMihomoCore (#1269)', () => {
+   it('installs into the user data directory even though the bundled sidecar is read-only', async () => {
+-    mocks.get.mockResolvedValue({ status: 200, data: archive('core v1.19.24') })
++    mockRelease('v1.19.24')
+     const { installMihomoCore } = await import('./github')
+ 
+     await installMihomoCore('v1.19.24')
+@@ -71,17 +94,43 @@ describe('installMihomoCore (#1269)', () => {
+   })
+ 
+   it('stops the running core before replacing an installed one', async () => {
+-    mocks.get.mockResolvedValue({ status: 200, data: archive('core v1.19.24') })
++    mockRelease('v1.19.24')
+     const { installMihomoCore } = await import('./github')
+     await installMihomoCore('v1.19.24')
+ 
+-    mocks.get.mockResolvedValue({ status: 200, data: archive('core v1.19.25') })
+-    await installMihomoCore('v1.19.25')
++    mockRelease('v1.19.25-r1')
++    await installMihomoCore('v1.19.25-r1')
+ 
+     expect(mocks.stopCore).toHaveBeenCalledWith(true)
+-    expect(readFileSync(join(testDir, 'data', 'cores', coreFile), 'utf8')).toBe('core v1.19.25')
++    expect(readFileSync(join(testDir, 'data', 'cores', coreFile), 'utf8')).toBe('core v1.19.25-r1')
+   })
+ 
++  it.each(['v1.19.34-r0', 'v1.19.34-r1/other', 'v1.19.34-beta'])(
++    'rejects invalid core tag %s before downloading',
++    async (version) => {
++      const { installMihomoCore } = await import('./github')
++      await expect(installMihomoCore(version)).rejects.toThrow('Invalid stable core version')
++      expect(mocks.get).not.toHaveBeenCalled()
++      expect(mocks.stopCore).not.toHaveBeenCalled()
++    }
++  )
++
++  it.each(['v1.19.32', 'v1.19.34-r1'])(
++    'checks %s against direct release checksums before stopping or replacing the core',
++    async (version) => {
++      const { installMihomoCore } = await import('./github')
++      mockRelease('v1.19.24')
++      await installMihomoCore('v1.19.24')
++      mocks.githubProxy = 'https://mirror.invalid'
++      mockRelease(version, true)
++      await expect(installMihomoCore(version)).rejects.toThrow('Core checksum mismatch')
++      expect(mocks.stopCore).not.toHaveBeenCalled()
++      const coreDir = join(testDir, 'data', 'cores')
++      expect(readFileSync(join(coreDir, coreFile), 'utf8')).toBe('core v1.19.24')
++      expect(readdirSync(coreDir)).toEqual([coreFile])
++    }
++  )
++
+   it('leaves no archive behind when the download fails', async () => {
+     mocks.get.mockResolvedValue({ status: 404, statusText: 'Not Found', data: Buffer.alloc(0) })
+     const { installMihomoCore } = await import('./github')
+diff --git a/src/main/utils/github.ts b/src/main/utils/github.ts
+index 9f933286..da121d6a 100644
+--- a/src/main/utils/github.ts
++++ b/src/main/utils/github.ts
+@@ -7,7 +7,8 @@ import {
+   renameSync,
+   rmSync
+ } from 'fs'
+-import { writeFile } from 'fs/promises'
++import { readFile, writeFile } from 'fs/promises'
++import { createHash } from 'crypto'
+ import { platform } from 'os'
+ import { join } from 'path'
+ import { createGunzip } from 'zlib'
+@@ -179,6 +180,8 @@ export async function downloadGitHubAsset(url: string, outputPath: string): Prom
+  */
+ export async function installMihomoCore(version: string): Promise<void> {
+   try {
++    if (!/^v\d+\.\d+\.\d+(?:-r[1-9]\d*)?$/.test(version))
++      throw new Error('Invalid stable core version')
+     log.info(`Installing mihomo core version ${version}`)
+ 
+     const plat = platform()
+@@ -186,9 +189,9 @@ export async function installMihomoCore(version: string): Promise<void> {
+ 
+     // 映射平台和架构到 GitHub Release 文件名
+     const key = `${plat}-${arch}`
+-    const name = PLATFORM_MAP[key]
++    const name = PLATFORM_MAP[key] + (plat === 'win32' && __LEGACY_BUILD__ ? '-go120' : '')
+ 
+-    if (!name) {
++    if (!PLATFORM_MAP[key]) {
+       throw new Error(`Unsupported platform "${plat}-${arch}"`)
+     }
+ 
+@@ -199,32 +202,56 @@ export async function installMihomoCore(version: string): Promise<void> {
+     const coreDir = specificCoreDir()
+     mkdirSync(coreDir, { recursive: true })
+     const tempZip = join(coreDir, `temp-core.${urlExt}`)
+-    const exeFile = `${name}${isWin ? '.exe' : ''}`
+-    const targetFile = `mihomo-specific${isWin ? '.exe' : ''}`
++    const targetFile = `mihomo-anytls-specific${isWin ? '.exe' : ''}`
+     const targetPath = join(coreDir, targetFile)
+ 
+-    // 如果目标文件已存在，先停止核心
++    await downloadGitHubAsset(downloadURL, tempZip)
++    // Checksums come directly from our release, never a GitHub download mirror.
++    const checksumResponse = await chromeRequest.get<string>(
++      `https://github.com/aldington-david/mihomo/releases/download/${version}/sha256sum.txt`,
++      { responseType: 'text', timeout: 30000 }
++    )
++    if (checksumResponse.status < 200 || checksumResponse.status >= 300) {
++      throw new Error(`Core checksum download failed: ${checksumResponse.status}`)
++    }
++    const archiveName = `${name}-${version}.${urlExt}`
++    const expectedHash = checksumResponse.data
++      .split('\n')
++      .map((line) => line.trim().split(/\s+/))
++      .find((fields) => fields[1]?.replace(/^\*/, '') === archiveName)?.[0]
++    const actualHash = createHash('sha256')
++      .update(await readFile(tempZip))
++      .digest('hex')
++    if (
++      !expectedHash ||
++      !/^[a-f\d]{64}$/i.test(expectedHash) ||
++      actualHash !== expectedHash.toLowerCase()
++    ) {
++      throw new Error('Core checksum mismatch; the existing core was not replaced')
++    }
++
++    // Stop only after verification so a bad download leaves the working core running.
+     if (existsSync(targetPath)) {
+       log.debug('Stopping core before extracting new core file')
+       // 先停止核心
+       await stopCore(true)
+     }
+ 
+-    // 下载文件
+-    await downloadGitHubAsset(downloadURL, tempZip)
+-
+     // 解压文件
+     if (urlExt === 'zip') {
+       log.debug(`Extracting ZIP file ${tempZip}`)
+       const zip = new AdmZip(tempZip)
+       const entries = zip.getEntries()
+-      const entry = entries.find((e) => e.entryName.includes(exeFile))
++      const binaries = entries.filter(
++        (e) => !e.isDirectory && /^mihomo[^/\\]*\.exe$/.test(e.entryName)
++      )
++      const entry = binaries.length === 1 ? binaries[0] : undefined
+ 
+       if (entry) {
+         zip.extractEntryTo(entry, coreDir, false, true, false, targetFile)
+-        log.debug(`Successfully extracted ${exeFile} to ${targetPath}`)
++        log.debug(`Successfully extracted ${entry.entryName} to ${targetPath}`)
+       } else {
+-        throw new Error(`Executable file not found in zip: ${exeFile}`)
++        throw new Error('Core ZIP must contain exactly one mihomo executable')
+       }
+     } else {
+       // 处理.gz 文件
+diff --git a/src/main/utils/init.ts b/src/main/utils/init.ts
+index bace4b80..38123447 100644
+--- a/src/main/utils/init.ts
++++ b/src/main/utils/init.ts
+@@ -179,7 +179,7 @@ async function killOldMihomoProcesses(): Promise<void> {
+ 
+   try {
+     const execFilePromise = promisify(execFile)
+-    const coreNames = new Set(['mihomo.exe', 'mihomo-alpha.exe', 'mihomo-smart.exe'])
++    const coreNames = new Set(['mihomo.exe', 'mihomo-anytls-specific.exe'])
+     const { stdout } = await execFilePromise('tasklist', ['/FO', 'CSV', '/NH'], {
+       windowsHide: true,
+       timeout: 3000,
+diff --git a/src/main/window.test.ts b/src/main/window.test.ts
+index 6a56158f..3e6e9ff9 100644
+--- a/src/main/window.test.ts
++++ b/src/main/window.test.ts
+@@ -105,6 +105,7 @@ class MockBrowserWindow extends EventEmitter {
+ 
+ const h = vi.hoisted(() => ({
+   app: null as unknown as EventEmitter,
++  ipcMain: null as unknown as EventEmitter,
+   screen: null as unknown as EventEmitter & { getAllDisplays: ReturnType<typeof vi.fn> },
+   powerMonitor: null as unknown as EventEmitter,
+   windows: [] as MockBrowserWindow[],
+@@ -129,12 +130,14 @@ const h = vi.hoisted(() => ({
+ vi.mock('electron', async () => {
+   const { EventEmitter } = await import('events')
+   h.app = new EventEmitter()
++  h.ipcMain = new EventEmitter()
+   h.powerMonitor = new EventEmitter()
+   h.screen = Object.assign(new EventEmitter(), {
+     getAllDisplays: vi.fn(() => h.displays)
+   })
+   return {
+     app: h.app,
++    ipcMain: h.ipcMain,
+     screen: h.screen,
+     powerMonitor: h.powerMonitor,
+     Menu: { setApplicationMenu: vi.fn() },
+@@ -145,7 +148,7 @@ vi.mock('electron', async () => {
+         if (h.autoReady) {
+           queueMicrotask(() => {
+             if (!this.destroyed) {
+-              this.webContents.emit('ipc-message', {}, 'rendererFirstContentReady')
++              h.ipcMain.emit('rendererFirstContentReady', { sender: this.webContents })
+             }
+           })
+         }
+@@ -362,7 +365,7 @@ describe('main window remote desktop & GPU surface recovery', () => {
+     winMod.showMainWindow()
+     expect(first.show).not.toHaveBeenCalled()
+ 
+-    first.webContents.emit('ipc-message', {}, 'rendererFirstContentReady')
++    h.ipcMain.emit('rendererFirstContentReady', { sender: first.webContents })
+     await Promise.all([creating, joined])
+     expect(joinedResolved).toBe(true)
+     await vi.waitFor(() => expect(first.visible).toBe(true))
+diff --git a/src/main/window.ts b/src/main/window.ts
+index 8e7fdc1d..1630fab1 100644
+--- a/src/main/window.ts
++++ b/src/main/window.ts
+@@ -1,6 +1,15 @@
+ import { join } from 'path'
+ import { readFileSync } from 'fs'
+-import { app, BrowserWindow, Menu, powerMonitor, screen, shell, type IpcMainEvent } from 'electron'
++import {
++  app,
++  BrowserWindow,
++  Menu,
++  powerMonitor,
++  screen,
++  ipcMain,
++  shell,
++  type IpcMainEvent
++} from 'electron'
+ import { is } from '@electron-toolkit/utils'
+ import icon from '../../resources/icon.png?asset'
+ import { getAppConfig } from './config'
+@@ -149,17 +158,17 @@ function waitForInitialContent(window: BrowserWindow): Promise<void> {
+     if (finished) return
+     finished = true
+     clearTimeout(timeout)
+-    webContents.off('ipc-message', onIpcMessage)
++    ipcMain.off('rendererFirstContentReady', onIpcMessage)
+     window.off('closed', onClosed)
+     resolvePromise()
+   }
+-  const onIpcMessage = (_event: IpcMainEvent, channel: string): void => {
+-    if (channel === 'rendererFirstContentReady') finish()
++  const onIpcMessage = (event: IpcMainEvent): void => {
++    if (event.sender === webContents) finish()
+   }
+   const onClosed = (): void => finish()
+   // 内容就绪信号的兜底超时，避免 renderer 异常时窗口永不显示。
+   const timeout = setTimeout(finish, 5000)
+-  webContents.on('ipc-message', onIpcMessage)
++  ipcMain.on('rendererFirstContentReady', onIpcMessage)
+   window.once('closed', onClosed)
+   return promise
+ }
+diff --git a/src/preload/index.d.ts b/src/preload/index.d.ts
+index 51aca365..078494fa 100644
+--- a/src/preload/index.d.ts
++++ b/src/preload/index.d.ts
+@@ -1,4 +1,4 @@
+-import { webUtils } from 'electron'
++export {}
+ 
+ type IpcListener = (event: Electron.IpcRendererEvent, ...args: unknown[]) => void
+ type IpcUnsubscribe = () => void
+@@ -21,6 +21,6 @@ interface ElectronAPI {
+ declare global {
+   interface Window {
+     electron: ElectronAPI
+-    api: { webUtils: typeof webUtils }
++    api: { webUtils: { getPathForFile: (file: File) => string } }
+   }
+ }
+diff --git a/src/preload/index.ts b/src/preload/index.ts
+index efc59153..fd818d70 100644
+--- a/src/preload/index.ts
++++ b/src/preload/index.ts
+@@ -1,4 +1,13 @@
+-import { contextBridge, ipcRenderer, webUtils } from 'electron'
++import * as electron from 'electron'
++
++const { contextBridge, ipcRenderer } = electron
++const webUtils = (
++  electron as typeof electron & {
++    webUtils?: { getPathForFile: (file: File) => string }
++  }
++).webUtils ?? {
++  getPathForFile: (file: File): string => (file as File & { path?: string }).path ?? ''
++}
+ 
+ // 允许的 invoke channels 白名单
+ const validInvokeChannels = [
+diff --git a/src/renderer/src/pages/mihomo.tsx b/src/renderer/src/pages/mihomo.tsx
+index ef9d4711..5bc6299d 100644
+--- a/src/renderer/src/pages/mihomo.tsx
++++ b/src/renderer/src/pages/mihomo.tsx
+@@ -395,6 +395,7 @@ const Mihomo: React.FC = () => {
+             <SettingItem title={t('mihomo.enableSmartCore')} divider>
+               <Switch
+                 size="sm"
++                isDisabled
+                 isSelected={enableSmartCore}
+                 color={enableSmartCore ? 'primary' : 'default'}
+                 onValueChange={async (v) => {
+@@ -510,11 +511,7 @@ const Mihomo: React.FC = () => {
+                   }
+                 }}
+               >
+-                <SelectItem key="mihomo">{t(CoreMap['mihomo'])}</SelectItem>
+-                <SelectItem key="mihomo-alpha">{t(CoreMap['mihomo-alpha'])}</SelectItem>
+-                {enableSmartCore ? (
+-                  <SelectItem key="mihomo-smart">{t(CoreMap['mihomo-smart'])}</SelectItem>
+-                ) : null}
++                <SelectItem key="mihomo">AnyTLS + REALITY</SelectItem>
+                 <SelectItem key="mihomo-specific">{t(CoreMap['mihomo-specific'])}</SelectItem>
+               </Select>
+             </SettingItem>

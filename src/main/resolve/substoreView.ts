@@ -1,4 +1,5 @@
-import { shell, WebContentsView, type BrowserWindow } from 'electron'
+import * as electron from 'electron'
+import { shell, type BrowserWindow } from 'electron'
 import { checkAdminPrivileges } from '../core/admin'
 import { createLogger } from '../utils/logger'
 import { isHttpUrl } from '../utils/url'
@@ -14,14 +15,26 @@ export type SubStoreViewBounds = {
   height: number
 }
 
-let view: WebContentsView | null = null
-let viewOwnerWindow: BrowserWindow | null = null
+// Electron 22 uses the renderer's existing iframe instead of a native view.
+type NativeView = {
+  webContents: Electron.WebContents
+  setBounds(bounds: SubStoreViewBounds): void
+  setVisible(visible: boolean): void
+}
+type ViewWindow = BrowserWindow & {
+  contentView: { addChildView(view: NativeView): void; removeChildView(view: NativeView): void }
+}
+const native = electron as typeof electron & {
+  WebContentsView: new (options: { webPreferences: Electron.WebPreferences }) => NativeView
+}
+let view: NativeView | null = null
+let viewOwnerWindow: ViewWindow | null = null
 let ownerClosedListener: (() => void) | null = null
 let loadedUrl = ''
 let viewGeneration = 0
 
 export async function shouldUseSubStoreNativeView(): Promise<boolean> {
-  if (process.platform !== 'win32') return false
+  if (process.platform !== 'win32' || typeof native.WebContentsView !== 'function') return false
   return await checkAdminPrivileges()
 }
 
@@ -72,8 +85,8 @@ function destroySubStoreView(): void {
   }
 }
 
-function createSubStoreView(owner: BrowserWindow): WebContentsView {
-  const newView = new WebContentsView({
+function createSubStoreView(owner: ViewWindow): NativeView {
+  const newView = new native.WebContentsView({
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -97,7 +110,7 @@ function createSubStoreView(owner: BrowserWindow): WebContentsView {
 
   newView.webContents.on('will-navigate', (event) => {
     if (view !== newView) return
-    const targetUrl = event.url
+    const targetUrl = 'url' in event && typeof event.url === 'string' ? event.url : ''
     if (isAllowedSubStoreUrl(targetUrl)) return
     event.preventDefault()
     if (isHttpUrl(targetUrl)) {
@@ -129,7 +142,7 @@ export async function showSubStoreView(url: string, bounds: SubStoreViewBounds):
   if (!isAllowedSubStoreUrl(url)) return false
   if (!mainWindow || mainWindow.isDestroyed()) return false
 
-  const owner = mainWindow
+  const owner = mainWindow as ViewWindow
   if (view && viewOwnerWindow !== owner) {
     destroySubStoreView()
   }

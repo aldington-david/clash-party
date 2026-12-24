@@ -12,12 +12,7 @@ const execFilePromise = promisify(execFile)
 // 常量
 const CORE_READY_MAX_RETRIES = 30
 const CORE_READY_RETRY_INTERVAL_MS = 100
-const windowsCoreExecutables = [
-  'mihomo.exe',
-  'mihomo-alpha.exe',
-  'mihomo-smart.exe',
-  'mihomo-specific.exe'
-]
+const windowsCoreExecutables = ['mihomo.exe', 'mihomo-anytls-specific.exe']
 
 export async function cleanupSocketFile(): Promise<void> {
   if (process.platform === 'win32') {
@@ -114,10 +109,9 @@ async function findWindowsCorePids(timeout: number): Promise<number[]> {
   }
 
   const corePaths = windowsCoreExecutables.map((name) =>
-    path.win32
-      .resolve(name === 'mihomo-specific.exe' ? specificCoreDir() : mihomoCoreDir(), name)
-      .toLowerCase()
+    path.win32.resolve(mihomoCoreDir(), name).toLowerCase()
   )
+  corePaths.push(path.win32.resolve(specificCoreDir(), 'mihomo-anytls-specific.exe').toLowerCase())
   const pids: number[] = []
   for (const proc of Array.isArray(parsed) ? parsed : [parsed]) {
     const { Id: pid, Path: exePath } = (proc ?? {}) as { Id?: unknown; Path?: unknown }

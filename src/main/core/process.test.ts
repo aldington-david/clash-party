@@ -26,7 +26,8 @@ const tasklistOutput = [
   '"MihomoTray.exe","1001","Console","1","10,000 K"',
   '"mihomo.exe","1002","Console","1","20,000 K"',
   '"mihomo.exe","1003","Console","1","20,000 K"',
-  '"Mihomo-Smart.exe","1004","Console","1","20,000 K"',
+  '"Mihomo-AnyTLS-Specific.exe","1004","Console","1","20,000 K"',
+  '"mihomo-specific.exe","1007","Console","1","20,000 K"',
   '"mihomo-helper.exe","1005","Console","1","20,000 K"',
   '"mihomo.exe","1006","Services","0","20,000 K"'
 ].join('\r\n')
@@ -73,7 +74,7 @@ describe('cleanupWindowsNamedPipes', () => {
     vi.useFakeTimers()
     mockExecFile({
       Id: 1004,
-      Path: 'C:\\Program Files\\Clash Party\\resources\\sidecar\\mihomo-smart.exe'
+      Path: 'C:\\Program Files\\Clash Party\\resources\\sidecar\\mihomo-anytls-specific.exe'
     })
     killSpy.mockImplementation(() => true)
     const cleanup = expect(cleanupWindowsNamedPipes()).rejects.toThrow(
@@ -84,11 +85,14 @@ describe('cleanupWindowsNamedPipes', () => {
     expect(terminatedPids()).toEqual([1004])
   })
 
-  it('only terminates bundled core executables', async () => {
+  it('only terminates bundled or custom core executables', async () => {
     mockExecFile([
       { Id: 1002, Path: 'C:\\Program Files\\Clash Party\\resources\\sidecar\\mihomo.exe' },
       { Id: 1003, Path: 'D:\\tools\\mihomo\\mihomo.exe' },
-      { Id: 1004, Path: 'c:\\program files\\clash party\\resources\\sidecar\\MIHOMO-SMART.EXE' },
+      {
+        Id: 1004,
+        Path: 'c:\\users\\alice\\appdata\\roaming\\mihomo-party\\cores\\MIHOMO-ANYTLS-SPECIFIC.EXE'
+      },
       { Id: 1006, Path: null }
     ])
 

@@ -24,6 +24,7 @@ import { syncControlDnsAfterApply } from './dnsOverrideGuard'
 import {
   clearTailscaleAuthNotifications,
   getMihomoControllerEndpoint,
+  getActiveHelperCore,
   hasCoreProcess,
   needsCoreRestartForTun,
   restartCore,
@@ -535,9 +536,11 @@ export const mihomoGroupDelay = async (group: string, url?: string): Promise<IMi
 }
 
 export const mihomoUpgrade = async (): Promise<void> => {
+  // The upgraded core can exit and clear its lease before the request returns.
+  const helperCore = getActiveHelperCore()
   const instance = await getAxios()
   await instance.post('/upgrade', undefined, { timeout: 90000 })
-  await syncUpgradedBlessedCore().catch((e) =>
+  await syncUpgradedBlessedCore(helperCore).catch((e) =>
     mihomoApiLogger.warn('Failed to sync self-upgraded blessed core', e)
   )
 }

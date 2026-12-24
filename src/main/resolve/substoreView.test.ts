@@ -37,6 +37,7 @@ interface FakeWindow extends EventEmitter {
 
 const h = vi.hoisted(() => ({
   views: [] as FakeView[],
+  legacyElectron: false,
   checkAdminPrivileges: vi.fn(),
   openExternal: vi.fn(),
   warn: vi.fn(),
@@ -73,7 +74,9 @@ vi.mock('electron', async () => {
   }
 
   return {
-    WebContentsView: FakeWebContentsView,
+    get WebContentsView() {
+      return h.legacyElectron ? undefined : FakeWebContentsView
+    },
     shell: { openExternal: h.openExternal }
   }
 })
@@ -134,6 +137,7 @@ beforeEach(() => {
   hideSubStoreView()
   vi.resetAllMocks()
   h.views.length = 0
+  h.legacyElectron = false
   h.port = 14122
   h.mainWindow = createFakeWindow()
   h.checkAdminPrivileges.mockResolvedValue(true)
@@ -156,6 +160,14 @@ describe('shouldUseSubStoreNativeView', () => {
 
     await expect(shouldUseSubStoreNativeView()).resolves.toBe(false)
     expect(h.checkAdminPrivileges).not.toHaveBeenCalled()
+  })
+
+  it('uses the existing embedded page on Electron 22 without a native view', async () => {
+    enableWindowsAdmin()
+    h.legacyElectron = true
+    await expect(shouldUseSubStoreNativeView()).resolves.toBe(false)
+    await expect(showSubStoreView(allowedUrl, defaultBounds)).resolves.toBe(false)
+    expect(h.views).toHaveLength(0)
   })
 
   it('delegates to the admin privilege check on Windows', async () => {

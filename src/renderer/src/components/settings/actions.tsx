@@ -9,6 +9,7 @@ import {
   resetAppConfig
 } from '@renderer/utils/ipc'
 import { useState } from 'react'
+import { mutate } from 'swr'
 import { platform, version } from '@renderer/utils/init'
 import { IoIosHelpCircle } from 'react-icons/io'
 import { getDriver } from '@renderer/App'
@@ -24,6 +25,7 @@ const Actions: React.FC = () => {
   const { appConfig } = useAppConfig()
   const [newVersion, setNewVersion] = useState('')
   const [changelog, setChangelog] = useState('')
+  const [windowsInstaller, setWindowsInstaller] = useState(false)
   const [openUpdate, setOpenUpdate] = useState(false)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [showResetConfirm, setShowResetConfirm] = useState(false)
@@ -35,6 +37,7 @@ const Actions: React.FC = () => {
           onClose={() => setOpenUpdate(false)}
           version={newVersion}
           changelog={changelog}
+          windowsInstaller={windowsInstaller}
         />
       )}
       {showResetConfirm && (
@@ -60,12 +63,19 @@ const Actions: React.FC = () => {
             size="sm"
             isLoading={checkingUpdate}
             onPress={async () => {
+              let isWindowsInstaller = false
               try {
                 setCheckingUpdate(true)
                 const version = await checkUpdate()
                 if (version) {
+                  isWindowsInstaller = version.manualRetryRequired !== undefined
+                  setWindowsInstaller(isWindowsInstaller)
                   const canSilentlyUpdate = platform === 'win32' || platform === 'darwin'
-                  if (appConfig?.silentUpdate !== false && canSilentlyUpdate) {
+                  if (
+                    appConfig?.silentUpdate !== false &&
+                    canSilentlyUpdate &&
+                    !version.manualRetryRequired
+                  ) {
                     await downloadAndInstallUpdate(version.version)
                   } else {
                     setNewVersion(version.version)
@@ -78,6 +88,13 @@ const Actions: React.FC = () => {
                   })
                 }
               } catch (e) {
+                if (isWindowsInstaller) {
+                  void mutate<IAppVersion | undefined>(
+                    'checkUpdate',
+                    (current) => (current ? { ...current, manualRetryRequired: true } : current),
+                    false
+                  )
+                }
                 toast.error(String(e))
               } finally {
                 setCheckingUpdate(false)

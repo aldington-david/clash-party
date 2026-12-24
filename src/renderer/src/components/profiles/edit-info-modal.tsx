@@ -40,6 +40,7 @@ import { FaPlus } from 'react-icons/fa6'
 import { useTranslation } from 'react-i18next'
 import { isValidCron } from 'cron-validator'
 import { parse } from 'yaml'
+import { DEFAULT_REMOTE_PROFILE_INTERVAL_MIN } from '../../../../shared/appConfig'
 import SettingItem from '../base/base-setting-item'
 import type {
   LocalObject,
@@ -78,6 +79,10 @@ const EditInfoModal: React.FC<Props> = (props) => {
   const [values, setValues] = useState({
     ...item
   })
+  const autoUpdate = values.autoUpdate ?? isImportMode
+  const allowFixedInterval = values.allowFixedInterval ?? isImportMode
+  const interval =
+    values.interval ?? (isImportMode ? DEFAULT_REMOTE_PROFILE_INTERVAL_MIN : undefined)
   const asSource = importTarget === 'source'
   const compact = isImportMode || asSource
   const inputWidth = compact
@@ -95,7 +100,7 @@ const EditInfoModal: React.FC<Props> = (props) => {
         userAgent: values.userAgent,
         authToken: values.authToken,
         substore: values.substore,
-        allowFixedInterval: values.allowFixedInterval,
+        allowFixedInterval,
         updateTimeout: values.updateTimeout
       })
         .then((info) => {
@@ -113,7 +118,7 @@ const EditInfoModal: React.FC<Props> = (props) => {
               next.customHome = info.home
             if (info.interval && !next.interval) {
               next.interval = info.interval
-              next.autoUpdate = true
+              next.autoUpdate ??= true
             }
             if (info.extra && !next.extra) next.extra = info.extra
             return next
@@ -135,7 +140,7 @@ const EditInfoModal: React.FC<Props> = (props) => {
     values.userAgent,
     values.authToken,
     values.substore,
-    values.allowFixedInterval,
+    allowFixedInterval,
     values.updateTimeout
   ])
   useEffect(() => {
@@ -487,23 +492,22 @@ const EditInfoModal: React.FC<Props> = (props) => {
           <SettingItem title={t('profiles.editInfo.autoUpdate')}>
             <Switch
               size="sm"
-              isSelected={values.autoUpdate ?? false}
+              isSelected={autoUpdate}
               onValueChange={(v) => {
                 setValues({ ...values, autoUpdate: v })
               }}
             />
           </SettingItem>
-          {values.autoUpdate && (
+          {autoUpdate && (
             <>
               <SettingItem
                 title={t('profiles.editInfo.interval')}
                 actions={
                   <Tooltip
                     content={
-                      typeof values.interval === 'number' ||
-                      /^\d+$/.test(values.interval?.toString() || '')
+                      typeof interval === 'number' || /^\d+$/.test(interval?.toString() || '')
                         ? t('profiles.editInfo.intervalMinutes')
-                        : isValidCron(values.interval?.toString() || '', { seconds: false })
+                        : isValidCron(interval?.toString() || '', { seconds: false })
                           ? t('profiles.editInfo.intervalCron')
                           : t('profiles.editInfo.intervalHint')
                     }
@@ -524,12 +528,12 @@ const EditInfoModal: React.FC<Props> = (props) => {
                   className={cn(
                     inputWidth,
                     // 不合法
-                    typeof values.interval === 'string' &&
-                      !/^\d+$/.test(values.interval) &&
-                      !isValidCron(values.interval, { seconds: false }) &&
+                    typeof interval === 'string' &&
+                      !/^\d+$/.test(interval) &&
+                      !isValidCron(interval, { seconds: false }) &&
                       'border-red-500'
                   )}
-                  value={values.interval?.toString() ?? ''}
+                  value={interval?.toString() ?? ''}
                   onValueChange={(v) => {
                     // 输入限制
                     if (/^[\d\s*\-,/]*$/.test(v)) {
@@ -552,7 +556,7 @@ const EditInfoModal: React.FC<Props> = (props) => {
               <SettingItem title={t('profiles.editInfo.fixedInterval')}>
                 <Switch
                   size="sm"
-                  isSelected={values.allowFixedInterval ?? false}
+                  isSelected={allowFixedInterval}
                   onValueChange={(v) => {
                     setValues({ ...values, allowFixedInterval: v })
                   }}

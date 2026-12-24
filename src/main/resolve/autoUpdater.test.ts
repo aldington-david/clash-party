@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -62,7 +63,12 @@ beforeEach(async () => {
   h.getAppConfig.mockResolvedValue({})
   h.getControledMihomoConfig.mockResolvedValue({ 'mixed-port': 7890 })
   h.checkAdminPrivileges.mockResolvedValue(true)
-  h.spawn.mockReturnValue({ unref: h.unref })
+  h.get.mockResolvedValue({ data: { tag_name: 'v1.2.3-anytls-v1.19.35-r6' } })
+  h.spawn.mockImplementation(() => {
+    const child = Object.assign(new EventEmitter(), { unref: h.unref })
+    queueMicrotask(() => child.emit('spawn'))
+    return child
+  })
   h.unref.mockReturnValue(undefined)
   h.openPath.mockResolvedValue('')
   h.quit.mockReturnValue(undefined)
@@ -95,17 +101,14 @@ describe('downloadAndInstallUpdate on Windows', () => {
     expect(h.openPath).not.toHaveBeenCalled()
   })
 
-  it('throws when spawn fails and the shell.openPath fallback returns an error', async () => {
+  it('reports a launch failure without a second shell prompt or exiting', async () => {
     h.spawn.mockImplementation(() => {
       throw new Error('spawn failed')
     })
-    h.openPath.mockResolvedValue('Access is denied')
 
-    await expect(autoUpdater.downloadAndInstallUpdate('1.2.3')).rejects.toThrow(
-      'Failed to execute installer: spawn failed. Fallback also failed: Access is denied'
-    )
-    expect(h.openPath).toHaveBeenCalledWith(installerPath('1.2.3'))
+    await expect(autoUpdater.downloadAndInstallUpdate('1.2.3')).rejects.toThrow('spawn failed')
+    expect(h.openPath).not.toHaveBeenCalled()
     expect(h.quit).not.toHaveBeenCalled()
-    expect(h.info).not.toHaveBeenCalledWith('Opened installer with shell.openPath as fallback')
+    expect(h.error).toHaveBeenCalledTimes(1)
   })
 })

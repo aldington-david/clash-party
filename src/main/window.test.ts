@@ -105,6 +105,7 @@ class MockBrowserWindow extends EventEmitter {
 
 const h = vi.hoisted(() => ({
   app: null as unknown as EventEmitter,
+  ipcMain: null as unknown as EventEmitter,
   screen: null as unknown as EventEmitter & { getAllDisplays: ReturnType<typeof vi.fn> },
   powerMonitor: null as unknown as EventEmitter,
   windows: [] as MockBrowserWindow[],
@@ -129,12 +130,14 @@ const h = vi.hoisted(() => ({
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('events')
   h.app = new EventEmitter()
+  h.ipcMain = new EventEmitter()
   h.powerMonitor = new EventEmitter()
   h.screen = Object.assign(new EventEmitter(), {
     getAllDisplays: vi.fn(() => h.displays)
   })
   return {
     app: h.app,
+    ipcMain: h.ipcMain,
     screen: h.screen,
     powerMonitor: h.powerMonitor,
     Menu: { setApplicationMenu: vi.fn() },
@@ -145,7 +148,7 @@ vi.mock('electron', async () => {
         if (h.autoReady) {
           queueMicrotask(() => {
             if (!this.destroyed) {
-              this.webContents.emit('ipc-message', {}, 'rendererFirstContentReady')
+              h.ipcMain.emit('rendererFirstContentReady', { sender: this.webContents })
             }
           })
         }
@@ -362,7 +365,7 @@ describe('main window remote desktop & GPU surface recovery', () => {
     winMod.showMainWindow()
     expect(first.show).not.toHaveBeenCalled()
 
-    first.webContents.emit('ipc-message', {}, 'rendererFirstContentReady')
+    h.ipcMain.emit('rendererFirstContentReady', { sender: first.webContents })
     await Promise.all([creating, joined])
     expect(joinedResolved).toBe(true)
     await vi.waitFor(() => expect(first.visible).toBe(true))
