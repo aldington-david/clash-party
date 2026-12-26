@@ -15,7 +15,7 @@ from overlay import apply as apply_overlay, verify_download_sources
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = 'mihomo-party-org/clash-party'
 CORE = 'aldington-david/mihomo'
-FORK_REVISION = 5
+FORK_REVISION = 6
 BUILD_CORES = {
     'linux-amd64': 'linux-amd64-compatible',
     'linux-arm64': 'linux-arm64',
@@ -261,9 +261,9 @@ def publish():
              'Only the six requested installers are built. macOS PKGs are unsigned and not notarized; '
              'no Apple Developer identity is claimed. Windows installers are unsigned. '
              'Win7 uses Electron 22 and the Go 1.20-compatible core; no Windows 7 runtime test was performed.\n\n'
-             'Updates come from this fork. An app-only version comparison does not prompt again when only the bundled core changes. '
+             'Updates from this fork compare the app, bundled core and package revision. '
              'See build-info.json and checksums.sha256 for source and asset provenance.\n')
-    (directory / 'latest.yml').write_text(json.dumps({'version': version, 'changelog': notes}) + '\n')
+    (directory / 'latest.yml').write_text(json.dumps({'version': version, 'releaseTag': tag, 'changelog': notes}) + '\n')
     (ROOT / 'release-notes.md').write_text(notes)
     write_checksums(directory)
     repository = os.environ['GITHUB_REPOSITORY']

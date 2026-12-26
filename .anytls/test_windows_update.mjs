@@ -43,8 +43,19 @@ function load(name, dependencies, globals = {}) {
   return exports
 }
 
+const targetVersion = '2.0.6-anytls-v1.19.36-r6'
+
 function updater(options = {}) {
-  const state = { cached: true, admin: false, tun: true, failLaunch: true, ...options }
+  const state = {
+    cached: true,
+    admin: false,
+    tun: true,
+    failLaunch: true,
+    installed: 'v2.0.5-anytls-v1.19.35-r6',
+    releaseTag: 'v' + targetVersion,
+    githubTag: 'v' + targetVersion,
+    ...options
+  }
   const calls = {
     spawn: [],
     elevation: [],
@@ -66,7 +77,9 @@ function updater(options = {}) {
       ? 'clash-party-macos-2.0.6-x64.pkg'
       : `clash-party-${state.legacy ? 'win7' : 'windows'}-2.0.6-x64-${state.portable ? 'portable.7z' : 'setup.exe'}`
   const dependencies = {
+    '../../../.anytls-build.json': { release_tag: state.installed },
     'fs/promises': {
+      readFile: async () => (state.stale ? Buffer.from('old package') : payload),
       copyFile: async () => undefined,
       writeFile: async () => {
         state.cached = true
@@ -119,7 +132,7 @@ function updater(options = {}) {
     },
     electron: {
       app: {
-        getVersion: () => '2.0.5',
+        getVersion: () => state.installed.slice(1).split('-')[0],
         quit: () => {
           if ((state.platform || 'win32') === 'win32' && !state.portable)
             assert.ok(launched, 'App quit before installer launch')
@@ -165,7 +178,8 @@ function updater(options = {}) {
           return {
             status: 200,
             data: JSON.stringify({
-              version: '2.0.6',
+              version: state.appVersion ?? (state.releaseTag || 'v2.0.6').slice(1).split('-')[0],
+              releaseTag: state.releaseTag,
               changelog: 'Fixture release',
               manualRetryRequired: true,
               keep: 'metadata'
@@ -173,7 +187,7 @@ function updater(options = {}) {
           }
         if (url.endsWith('/releases/latest')) {
           if (state.failRelease) throw new Error('simulated release request failure')
-          return { status: 200, data: { tag_name: 'v2.0.6-anytls-v1.19.34-r5' } }
+          return { status: 200, data: { tag_name: state.githubTag } }
         }
         if (url.includes('/releases/tags/')) {
           if (state.failDigestApi) throw new Error('simulated digest API failure')
@@ -208,22 +222,69 @@ function updater(options = {}) {
   }
 }
 
+await test('app, bundled core and package revision are compared in numeric order', async () => {
+  const installed = 'v2.0.6-anytls-v1.19.35-r6'
+  for (const [releaseTag, newer] of [
+    [installed, false],
+    ['v' + targetVersion, true],
+    ['v2.0.5-anytls-v1.19.36-r9', false],
+    ['v2.0.7-anytls-v1.19.35-r5', true],
+    ['v2.0.6-anytls-v1.19.34-r99', false],
+    ['v2.0.6-anytls-v1.19.36-r5', true],
+    ['v2.0.6-anytls-v2.0.0-r1', true],
+    ['v2.0.6-anytls-v1.19.35-r5', false],
+    ['v2.0.6-anytls-v1.19.35-r10', true]
+  ]) {
+    const h = updater({ installed, releaseTag })
+    const result = await h.api.checkUpdate()
+    assert.equal(result?.version, newer ? releaseTag.slice(1) : undefined, releaseTag)
+  }
+  const old = updater({ installed, releaseTag: undefined })
+  assert.equal(await old.api.checkUpdate(), undefined)
+  for (const releaseTag of ['v2.0.6-anytls-v1.19.36-r1/other', 'v2.0.6-anytls-v1.19.36-r0']) {
+    await assert.rejects(updater({ installed, releaseTag }).api.checkUpdate())
+  }
+  await assert.rejects(updater({ installed, appVersion: '2.0.7' }).api.checkUpdate())
+})
+
+await test('same-app update verifies the exact release and replaces stale cached bytes', async () => {
+  const h = updater({ installed: 'v2.0.6-anytls-v1.19.35-r6', failLaunch: false, stale: true })
+  const next = await h.api.checkUpdate()
+  assert.equal(next.version, targetVersion)
+  await h.api.downloadAndInstallUpdate(next.version)
+  assert.ok(
+    h.calls.requests.some((url) =>
+      url.endsWith('/v' + targetVersion + '/clash-party-windows-2.0.6-x64-setup.exe')
+    )
+  )
+  assert.equal(h.calls.quit, 1)
+  const changed = updater({ githubTag: 'v2.0.6-anytls-v1.19.36-r7', failLaunch: false })
+  await assert.rejects(changed.api.downloadAndInstallUpdate(targetVersion))
+  assert.equal(changed.calls.elevation.length + changed.calls.spawn.length, 0)
+  const bad = updater({ stale: true, tampered: true, failLaunch: false })
+  await assert.rejects(bad.api.downloadAndInstallUpdate(targetVersion), /integrity check failed/)
+  assert.equal(bad.calls.elevation.length + bad.calls.spawn.length, 0)
+})
+
 await test('UAC refusal rejects, leaves the app running and allows manual retry', async () => {
   const h = updater()
-  await assert.rejects(h.api.downloadAndInstallUpdate('2.0.6'), /simulated UAC refusal/)
+  await assert.rejects(h.api.downloadAndInstallUpdate(targetVersion), /simulated UAC refusal/)
   assert.equal(h.calls.shell.length, 0)
   assert.equal(h.calls.quit, 0)
   assert.equal(h.calls.errors.length, 1)
   assert.equal((await h.api.checkUpdate()).manualRetryRequired, true)
   const requests = h.calls.requests.length
-  await assert.rejects(h.api.downloadAndInstallUpdate('2.0.6', true), /Automatic update paused/)
+  await assert.rejects(
+    h.api.downloadAndInstallUpdate(targetVersion, true),
+    /Automatic update paused/
+  )
   assert.equal(
     h.calls.requests.length,
     requests,
     'Stale automatic request started another operation'
   )
   h.state.failLaunch = false
-  await h.api.downloadAndInstallUpdate('2.0.6')
+  await h.api.downloadAndInstallUpdate(targetVersion)
   assert.equal(h.calls.elevation.length, 2)
   assert.equal(h.calls.quit, 1)
   assert.deepEqual(h.config, { githubProxy: 'direct', silentUpdate: true })
@@ -231,7 +292,7 @@ await test('UAC refusal rejects, leaves the app running and allows manual retry'
 await test('direct spawn failure rejects and does not quit', async () => {
   const h = updater({ admin: true })
   await assert.rejects(
-    h.api.downloadAndInstallUpdate('2.0.6'),
+    h.api.downloadAndInstallUpdate(targetVersion),
     /simulated installer launch failure/
   )
   assert.equal(h.calls.quit, 0)
@@ -241,7 +302,7 @@ await test('direct spawn failure rejects and does not quit', async () => {
 await test('release failures outside the download block are logged and pause automatic updates', async () => {
   const h = updater({ failRelease: true })
   await assert.rejects(
-    h.api.downloadAndInstallUpdate('2.0.6', true),
+    h.api.downloadAndInstallUpdate(targetVersion, true),
     /simulated release request failure/
   )
   assert.equal(h.calls.errors.length, 1)
@@ -255,7 +316,7 @@ for (const [label, options, marked] of [
 ])
   await test(label + ' launch arguments', async () => {
     const h = updater({ ...options, failLaunch: false })
-    await h.api.downloadAndInstallUpdate('2.0.6')
+    await h.api.downloadAndInstallUpdate(targetVersion)
     assert.deepEqual(h.calls.spawn[0].args, [
       '/S',
       '--updated',
@@ -267,8 +328,8 @@ for (const [label, options, marked] of [
   })
 await test('the app waits for spawn acceptance and deduplicates concurrent requests', async () => {
   const h = updater({ admin: true, failLaunch: false, deferSpawn: true })
-  const first = h.api.downloadAndInstallUpdate('2.0.6')
-  assert.equal(first, h.api.downloadAndInstallUpdate('2.0.6'))
+  const first = h.api.downloadAndInstallUpdate(targetVersion)
+  assert.equal(first, h.api.downloadAndInstallUpdate(targetVersion))
   await tick()
   assert.equal(h.calls.quit, 0)
   h.acceptSpawn()
@@ -277,7 +338,7 @@ await test('the app waits for spawn acceptance and deduplicates concurrent reque
 })
 await test('elevation uses argument-safe PowerShell and stops on launch errors', async () => {
   const h = updater({ failLaunch: false })
-  await h.api.downloadAndInstallUpdate('2.0.6')
+  await h.api.downloadAndInstallUpdate(targetVersion)
   const call = h.calls.elevation[0]
   assert.equal(call.file, 'powershell.exe')
   assert.deepEqual(call.args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-Command'])
@@ -295,23 +356,23 @@ await test('TUN is read again at installation handoff', async () => {
     tun: true,
     tunAfterDownload: false
   })
-  await h.api.downloadAndInstallUpdate('2.0.6')
+  await h.api.downloadAndInstallUpdate(targetVersion)
   assert.ok(!h.calls.spawn[0].args.includes('--keep-tun-admin'))
 })
 await test('digest fallback remains usable and tampered downloads cannot launch', async () => {
   const good = updater({ admin: true, cached: false, failLaunch: false, failDigestApi: true })
-  await good.api.downloadAndInstallUpdate('2.0.6')
+  await good.api.downloadAndInstallUpdate(targetVersion)
   assert.ok(good.calls.requests.some((url) => url.endsWith('.sha256')))
   assert.equal(good.calls.quit, 1)
   const bad = updater({ cached: false, tampered: true, failLaunch: false })
-  await assert.rejects(bad.api.downloadAndInstallUpdate('2.0.6'), /integrity check failed/)
+  await assert.rejects(bad.api.downloadAndInstallUpdate(targetVersion), /integrity check failed/)
   assert.equal(bad.calls.spawn.length + bad.calls.elevation.length, 0)
   assert.equal(bad.calls.quit, 0)
 })
 await test('session state is local to the main process and ignores source metadata', async () => {
   const old = updater()
   assert.equal((await old.api.checkUpdate()).manualRetryRequired, false)
-  await assert.rejects(old.api.downloadAndInstallUpdate('2.0.6'))
+  await assert.rejects(old.api.downloadAndInstallUpdate(targetVersion))
   assert.equal((await old.api.checkUpdate()).manualRetryRequired, true)
   const restarted = updater()
   const version = await restarted.api.checkUpdate()
@@ -325,8 +386,8 @@ for (const options of [{ platform: 'darwin' }, { portable: true }, { platform: '
       const h = updater({ ...options, failLaunch: false })
       assert.equal((await h.api.checkUpdate()).manualRetryRequired, undefined)
       if (options.platform === 'linux')
-        await assert.rejects(h.api.downloadAndInstallUpdate('2.0.6'))
-      else await h.api.downloadAndInstallUpdate('2.0.6')
+        await assert.rejects(h.api.downloadAndInstallUpdate(targetVersion))
+      else await h.api.downloadAndInstallUpdate(targetVersion)
       assert.equal((await h.api.checkUpdate()).manualRetryRequired, undefined)
     }
   )
@@ -412,7 +473,7 @@ function component(name, { store, config, install, checkVersion, props = {} }) {
       cursor = 0
       effects.length = 0
       return api.default({
-        version: '2.0.6',
+        version: targetVersion,
         changelog: 'Fixture',
         onClose: () => calls.closed++,
         ...props
@@ -465,7 +526,9 @@ await test('background failure is quiet, restores the badge and survives stale r
   assert.equal(h.calls.elevation.length, attempts)
 })
 await test('manual modal preserves detailed error and synchronizes the shared session cache', async () => {
-  const store = { value: { version: '2.0.6', changelog: 'Fixture', manualRetryRequired: false } }
+  const store = {
+    value: { version: targetVersion, changelog: 'Fixture', manualRetryRequired: false }
+  }
   let attempts = 0
   const modal = component(modalFile, {
     store,
@@ -495,7 +558,9 @@ await test('manual modal preserves detailed error and synchronizes the shared se
   assert.equal(attempts, 2)
 })
 await test('settings retains its error prompt, then offers the existing manual update dialog', async () => {
-  const store = { value: { version: '2.0.6', changelog: 'Fixture', manualRetryRequired: false } }
+  const store = {
+    value: { version: targetVersion, changelog: 'Fixture', manualRetryRequired: false }
+  }
   let attempts = 0
   const settings = component(actionsFile, {
     store,

@@ -126,20 +126,36 @@ index e9e079d5..3726db27 100644
 +!macroend
 +!endif
 diff --git a/src/main/resolve/autoUpdater.test.ts b/src/main/resolve/autoUpdater.test.ts
-index c69e7dd5..73bea2a8 100644
+index c69e7dd5..81dafed3 100644
 --- a/src/main/resolve/autoUpdater.test.ts
 +++ b/src/main/resolve/autoUpdater.test.ts
-@@ -1,3 +1,4 @@
+@@ -1,4 +1,8 @@
++import { createHash } from 'node:crypto'
 +import { EventEmitter } from 'node:events'
  import path from 'path'
  import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
  
-@@ -62,7 +63,12 @@ beforeEach(async () => {
++const releaseVersion = '1.2.3-anytls-v1.19.35-r6'
++
+ const h = vi.hoisted(() => ({
+@@ -57,12 +61,23 @@ function installerPath(version: string): string {
+ beforeEach(async () => {
+   vi.resetModules()
+   vi.resetAllMocks()
+   setPlatform('win32')
+-  h.existsSync.mockReturnValue(true)
++  h.existsSync.mockReturnValue(false)
    h.getAppConfig.mockResolvedValue({})
    h.getControledMihomoConfig.mockResolvedValue({ 'mixed-port': 7890 })
    h.checkAdminPrivileges.mockResolvedValue(true)
 -  h.spawn.mockReturnValue({ unref: h.unref })
-+  h.get.mockResolvedValue({ data: { tag_name: 'v1.2.3-anytls-v1.19.35-r6' } })
++  const payload = Buffer.from('installer')
++  const name = path.basename(installerPath('1.2.3'))
++  const digest = 'sha256:' + createHash('sha256').update(payload).digest('hex')
++  h.get
++    .mockResolvedValueOnce({ data: { tag_name: 'v' + releaseVersion } })
++    .mockResolvedValueOnce({ data: { assets: [{ name, digest }] } })
++    .mockResolvedValueOnce({ status: 200, data: payload })
 +  h.spawn.mockImplementation(() => {
 +    const child = Object.assign(new EventEmitter(), { unref: h.unref })
 +    queueMicrotask(() => child.emit('spawn'))
@@ -148,7 +164,16 @@ index c69e7dd5..73bea2a8 100644
    h.unref.mockReturnValue(undefined)
    h.openPath.mockResolvedValue('')
    h.quit.mockReturnValue(undefined)
-@@ -95,17 +101,14 @@ describe('downloadAndInstallUpdate on Windows', () => {
+@@ -80,7 +95,7 @@ afterEach(() => {
+
+ describe('downloadAndInstallUpdate on Windows', () => {
+   it('spawns the installer detached as admin and quits the app', async () => {
+-    await autoUpdater.downloadAndInstallUpdate('1.2.3')
++    await autoUpdater.downloadAndInstallUpdate(releaseVersion)
+
+     expect(h.spawn).toHaveBeenCalledWith(
+       installerPath('1.2.3'),
+@@ -95,17 +110,16 @@ describe('downloadAndInstallUpdate on Windows', () => {
      expect(h.openPath).not.toHaveBeenCalled()
    })
  
@@ -163,7 +188,9 @@ index c69e7dd5..73bea2a8 100644
 -      'Failed to execute installer: spawn failed. Fallback also failed: Access is denied'
 -    )
 -    expect(h.openPath).toHaveBeenCalledWith(installerPath('1.2.3'))
-+    await expect(autoUpdater.downloadAndInstallUpdate('1.2.3')).rejects.toThrow('spawn failed')
++    await expect(autoUpdater.downloadAndInstallUpdate(releaseVersion)).rejects.toThrow(
++      'spawn failed'
++    )
 +    expect(h.openPath).not.toHaveBeenCalled()
      expect(h.quit).not.toHaveBeenCalled()
 -    expect(h.info).not.toHaveBeenCalledWith('Opened installer with shell.openPath as fallback')
@@ -171,10 +198,12 @@ index c69e7dd5..73bea2a8 100644
    })
  })
 diff --git a/src/main/resolve/autoUpdater.ts b/src/main/resolve/autoUpdater.ts
-index a30df385..4520b2fd 100644
+index dba568cb..e8a53245 100644
 --- a/src/main/resolve/autoUpdater.ts
 +++ b/src/main/resolve/autoUpdater.ts
-@@ -2,7 +2,8 @@ import { copyFile, rm, writeFile } from 'fs/promises'
+@@ -1,11 +1,13 @@
+-import { copyFile, rm, writeFile } from 'fs/promises'
++import { copyFile, readFile, rm, writeFile } from 'fs/promises'
  import path from 'path'
  import { existsSync } from 'fs'
  import os from 'os'
@@ -184,7 +213,11 @@ index a30df385..4520b2fd 100644
  import { promisify } from 'util'
  import { createHash } from 'crypto'
  import { app, shell } from 'electron'
-@@ -24,6 +25,7 @@ const GITHUB_PROXIES = [
+ import i18next from 'i18next'
++import { release_tag as currentTag } from '../../../.anytls-build.json'
+ import { mainWindow } from '../window'
+ import { appLogger } from '../utils/logger'
+@@ -24,6 +26,7 @@ const GITHUB_PROXIES = [
  ]
  
  let updateInstallPromise: Promise<void> | undefined
@@ -192,10 +225,22 @@ index a30df385..4520b2fd 100644
  
  interface GitHubReleaseAsset {
    name: string
-@@ -114,6 +116,11 @@ export async function checkUpdate(): Promise<IAppVersion | undefined> {
+@@ -113,7 +116,22 @@ export async function checkUpdate(): Promise<IAppVersion | undefined> {
+     throw new Error('Invalid latest.yml from update source')
    }
    const currentVersion = app.getVersion()
-   if (compareVersions(latest.version, currentVersion) > 0) {
+-  if (compareVersions(latest.version, currentVersion) > 0) {
++  if (!('releaseTag' in latest)) {
++    if (compareVersions(latest.version, currentVersion) <= 0) return undefined
++    throw new Error('Missing fork release tag')
++  }
++  const local = parseReleaseTag(currentTag)
++  const remote = parseReleaseTag(latest.releaseTag)
++  if (local.app !== currentVersion || remote.app !== latest.version) {
++    throw new Error('Release tag does not match the application version')
++  }
++  if (compareVersions(remote.order, local.order) > 0) {
++    latest.version = remote.version
 +    if (process.platform === 'win32' && !isPortable()) {
 +      latest.manualRetryRequired = manualRetryRequired
 +    } else {
@@ -204,7 +249,7 @@ index a30df385..4520b2fd 100644
      return latest
    } else {
      return undefined
-@@ -138,11 +145,16 @@ function compareVersions(a: string, b: string): number {
+@@ -138,11 +156,16 @@ function compareVersions(a: string, b: string): number {
    return 0
  }
  
@@ -223,7 +268,7 @@ index a30df385..4520b2fd 100644
      throw error
    })
    return updateInstallPromise
-@@ -227,51 +239,33 @@ async function installUpdate(version: string): Promise<void> {
+@@ -241,51 +264,33 @@ async function installUpdate(requestedVersion: string): Promise<void> {
        await writeFile(path.join(dataDir(), file), fileBuffer)
      }
      if (file.endsWith('.exe')) {
@@ -300,7 +345,7 @@ index a30df385..4520b2fd 100644
      }
      if (file.endsWith('.7z')) {
        await copyFile(path.join(resourcesFilesDir(), '7za.exe'), path.join(dataDir(), '7za.exe'))
-@@ -301,7 +295,6 @@ async function installUpdate(version: string): Promise<void> {
+@@ -315,7 +320,6 @@ async function installUpdate(requestedVersion: string): Promise<void> {
        }
      }
    } catch (e) {

@@ -779,7 +779,7 @@ index b85c2d9b..c1a45669 100644
  export function setupAppLifecycle(): void {
    let sysProxyDisabled = false
 diff --git a/src/main/resolve/autoUpdater.ts b/src/main/resolve/autoUpdater.ts
-index a8f17674..a30df385 100644
+index a8f17674..dba568cb 100644
 --- a/src/main/resolve/autoUpdater.ts
 +++ b/src/main/resolve/autoUpdater.ts
 @@ -31,6 +31,7 @@ interface GitHubReleaseAsset {
@@ -804,8 +804,19 @@ index a8f17674..a30df385 100644
    const res = await chromeRequest.get<GitHubRelease>(
      `https://api.github.com/repos/aldington-david/clash-party/releases/tags/${releaseTag}`,
      {
-@@ -150,7 +151,14 @@ export function downloadAndInstallUpdate(version: string): Promise<void> {
- async function installUpdate(version: string): Promise<void> {
+@@ -147,10 +148,25 @@ export function downloadAndInstallUpdate(version: string): Promise<void> {
+   return updateInstallPromise
+ }
+
+-async function installUpdate(version: string): Promise<void> {
++function parseReleaseTag(tag: unknown) {
++  const match =
++    typeof tag === 'string' && /^v(\d+\.\d+\.\d+)-anytls-v(\d+\.\d+\.\d+)-r([1-9]\d*)$/.exec(tag)
++  if (!match) throw new Error('Invalid fork release tag')
++  return { version: match[0].slice(1), app: match[1], order: match.slice(1).join('.') }
++}
++
++async function installUpdate(requestedVersion: string): Promise<void> {
    const [{ 'mixed-port': mixedPort = DEFAULT_MIHOMO_PORTS.mixed }, { githubProxy = '' }] =
      await Promise.all([getControledMihomoConfig(), getAppConfig()])
 -  const githubBase = `https://github.com/aldington-david/clash-party/releases/download/v${version}/`
@@ -814,21 +825,56 @@ index a8f17674..a30df385 100644
 +    { responseType: 'json', timeout: 10000 }
 +  )
 +  const tag = release.data.tag_name
-+  if (!tag?.startsWith(`v${version}-anytls-`))
++  if (tag !== 'v' + requestedVersion)
 +    throw new Error('The requested fork release is no longer latest; check for updates again')
++  const version = parseReleaseTag(tag).app
 +  const githubBase = `https://github.com/aldington-david/clash-party/releases/download/${encodeURIComponent(tag)}/`
    const fileMap = {
      'win32-x64': `clash-party-windows-${version}-x64-setup.exe`,
      'win32-ia32': `clash-party-windows-${version}-ia32-setup.exe`,
-@@ -181,7 +189,7 @@ async function installUpdate(version: string): Promise<void> {
-     if (!existsSync(path.join(dataDir(), file))) {
-       let expectedHash: string
-       try {
+@@ -178,21 +194,27 @@ async function installUpdate(version: string): Promise<void> {
+   }
+   const proxy = updaterProxy(mixedPort)
+   try {
+-    if (!existsSync(path.join(dataDir(), file))) {
+-      let expectedHash: string
+-      try {
 -        expectedHash = await getGitHubAssetSha256(version, file, proxy)
-+        expectedHash = await getGitHubAssetSha256(tag, file, proxy)
-       } catch (e) {
-         await appLogger.warn(
-           'Failed to get update SHA-256 from GitHub API, falling back to release checksum file',
+-      } catch (e) {
+-        await appLogger.warn(
+-          'Failed to get update SHA-256 from GitHub API, falling back to release checksum file',
+-          e
+-        )
+-        const sha256Res = await tryDownload(
+-          buildDownloadUrls(`${githubBase}${file}.sha256`, githubProxy),
+-          { proxy, responseType: 'text' }
+-        )
+-        expectedHash = (sha256Res.data as string).trim().split(/\s+/)[0]
+-      }
++    let expectedHash: string
++    try {
++      expectedHash = await getGitHubAssetSha256(tag, file, proxy)
++    } catch (e) {
++      await appLogger.warn(
++        'Failed to get update SHA-256 from GitHub API, falling back to release checksum file',
++        e
++      )
++      const sha256Res = await tryDownload(
++        buildDownloadUrls(`${githubBase}${file}.sha256`, githubProxy),
++        { proxy, responseType: 'text' }
++      )
++      expectedHash = (sha256Res.data as string).trim().split(/\s+/)[0]
++    }
++    const cached = path.join(dataDir(), file)
++    if (
++      !existsSync(cached) ||
++      createHash('sha256')
++        .update(await readFile(cached))
++        .digest('hex') !== expectedHash.toLowerCase()
++    ) {
+       // 进度只允许单调递增，避免多代理重试导致进度回退抽搐
+       let lastPercent = -1
+       const res = await tryDownload(buildDownloadUrls(`${githubBase}${file}`, githubProxy), {
 diff --git a/src/main/resolve/plugin/vault.ts b/src/main/resolve/plugin/vault.ts
 index d7b995e3..9c40eb59 100644
 --- a/src/main/resolve/plugin/vault.ts

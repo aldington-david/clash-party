@@ -27,9 +27,8 @@ installers are published, each with a matching `<installer>.sha256` file, plus
 The sidecar files serve installed clients when the GitHub asset-digest API is
 unavailable. They use the same installer hashes as the combined checksum list;
 the list also covers the sidecars. The r2 suffix publishes this metadata repair
-without replacing the earlier app/core release. Installer names and app-version
-comparison stay unchanged, so an app already at the same version still uses the
-manual-download or in-app core-update paths described below.
+without replacing the earlier app/core release. Installer filenames and the base
+application version in `latest.yml` remain compatible with earlier clients.
 The macOS apps use ad-hoc signing; PKGs are unsigned and not notarized. Windows
 installers are unsigned. No upstream signing identity or certificates are used.
 Win7 follows upstream's Electron 22.3.27/CommonJS/sysproxy setup and uses the custom
@@ -46,9 +45,12 @@ The only official-release URL exceptions are the existing LightGBM model-data
 URL and the upstream release-note/Telegram helper literals, which this workflow
 does not invoke. Geography, theme, and other resource repositories remain allowed.
 Application updates use this repository's Releases and validate download hashes.
-An update with the same upstream app version but a newer core does not trigger
-the upstream app-version comparator; download that installer manually or update
-the core in the app. Linux uses manual DEB installation as upstream does.
+New builds compare the packaged `release_tag` against `releaseTag` in `latest.yml`
+by numeric app version, bundled core version and package revision, in that order.
+The selected tag must still be latest before download. Cached installers must
+match that release's SHA-256. Manual core selection does not affect this check.
+Older clients need one manual installer update or an upstream app version bump.
+Linux uses manual DEB installation as upstream does.
 
 No PAT, code-signing credential, or cross-repository write permission is needed:
 the workflow uses its own repository's `GITHUB_TOKEN` with `contents: write`.
