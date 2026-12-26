@@ -138,18 +138,15 @@ export function specificCoreDir(): string {
 
 export function mihomoCorePath(core: string): string {
   const isWin = process.platform === 'win32'
-  // 处理 Smart 内核
-  if (core === 'mihomo-smart') {
-    return path.join(mihomoCoreDir(), `mihomo-smart${isWin ? '.exe' : ''}`)
-  }
   if (core === 'mihomo-specific') {
-    const fileName = `mihomo-specific${isWin ? '.exe' : ''}`
+    const fileName = `mihomo-anytls-specific${isWin ? '.exe' : ''}`
     const corePath = path.join(specificCoreDir(), fileName)
+    if (existsSync(corePath)) return corePath
     // 旧版本装在 sidecar 里、目录可写时装成功过的（便携版等）：重新安装前继续使用它
     const legacyPath = path.join(mihomoCoreDir(), fileName)
-    return !existsSync(corePath) && existsSync(legacyPath) ? legacyPath : corePath
+    if (existsSync(legacyPath)) return legacyPath
   }
-  return path.join(mihomoCoreDir(), `${core}${isWin ? '.exe' : ''}`)
+  return path.join(mihomoCoreDir(), `mihomo${isWin ? '.exe' : ''}`)
 }
 
 export function appConfigPath(): string {

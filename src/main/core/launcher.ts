@@ -30,6 +30,7 @@ export interface CoreStopOptions {
 
 export interface CoreProcessLease {
   readonly owner: 'direct' | 'helper'
+  readonly helperCoreName?: HelperCoreName
   readonly pid: number | undefined
   readonly controller: ControllerEndpoint
   isRunning(): boolean
@@ -265,6 +266,7 @@ function createHelperCoreLease(
   sessionId: string,
   pid: number,
   controller: ControllerEndpoint,
+  helperCoreName: HelperCoreName,
   initialAfter = 0
 ): CoreProcessLease {
   let running = true
@@ -277,6 +279,7 @@ function createHelperCoreLease(
 
   return {
     owner: 'helper',
+    helperCoreName,
     pid,
     controller,
     isRunning() {
@@ -363,7 +366,13 @@ export async function launchHelperCore(params: HelperCoreLaunchParams): Promise<
     safePath: params.safePath,
     ageSecretKey: normalizedAgeKey
   })
-  return createHelperCoreLease(client, started.sessionId, started.pid, started.controller)
+  return createHelperCoreLease(
+    client,
+    started.sessionId,
+    started.pid,
+    started.controller,
+    params.coreName
+  )
 }
 
 export async function attachHelperCore(
@@ -376,6 +385,7 @@ export async function attachHelperCore(
     attached.sessionId,
     attached.pid,
     attached.controller,
+    session.coreName,
     attached.lastSeq ?? 0
   )
 }

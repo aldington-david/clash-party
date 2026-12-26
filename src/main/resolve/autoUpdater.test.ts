@@ -1,5 +1,9 @@
+import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import path from 'path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const releaseVersion = '1.2.3-anytls-v1.19.35-r6'
 
 const h = vi.hoisted(() => ({
   spawn: vi.fn(),
@@ -58,11 +62,22 @@ beforeEach(async () => {
   vi.resetModules()
   vi.resetAllMocks()
   setPlatform('win32')
-  h.existsSync.mockReturnValue(true)
+  h.existsSync.mockReturnValue(false)
   h.getAppConfig.mockResolvedValue({})
   h.getControledMihomoConfig.mockResolvedValue({ 'mixed-port': 7890 })
   h.checkAdminPrivileges.mockResolvedValue(true)
-  h.spawn.mockReturnValue({ unref: h.unref })
+  const payload = Buffer.from('installer')
+  const name = path.basename(installerPath('1.2.3'))
+  const digest = 'sha256:' + createHash('sha256').update(payload).digest('hex')
+  h.get
+    .mockResolvedValueOnce({ data: { tag_name: 'v' + releaseVersion } })
+    .mockResolvedValueOnce({ data: { assets: [{ name, digest }] } })
+    .mockResolvedValueOnce({ status: 200, data: payload })
+  h.spawn.mockImplementation(() => {
+    const child = Object.assign(new EventEmitter(), { unref: h.unref })
+    queueMicrotask(() => child.emit('spawn'))
+    return child
+  })
   h.unref.mockReturnValue(undefined)
   h.openPath.mockResolvedValue('')
   h.quit.mockReturnValue(undefined)
@@ -80,7 +95,7 @@ afterEach(() => {
 
 describe('downloadAndInstallUpdate on Windows', () => {
   it('spawns the installer detached as admin and quits the app', async () => {
-    await autoUpdater.downloadAndInstallUpdate('1.2.3')
+    await autoUpdater.downloadAndInstallUpdate(releaseVersion)
 
     expect(h.spawn).toHaveBeenCalledWith(
       installerPath('1.2.3'),
@@ -95,17 +110,16 @@ describe('downloadAndInstallUpdate on Windows', () => {
     expect(h.openPath).not.toHaveBeenCalled()
   })
 
-  it('throws when spawn fails and the shell.openPath fallback returns an error', async () => {
+  it('reports a launch failure without a second shell prompt or exiting', async () => {
     h.spawn.mockImplementation(() => {
       throw new Error('spawn failed')
     })
-    h.openPath.mockResolvedValue('Access is denied')
 
-    await expect(autoUpdater.downloadAndInstallUpdate('1.2.3')).rejects.toThrow(
-      'Failed to execute installer: spawn failed. Fallback also failed: Access is denied'
+    await expect(autoUpdater.downloadAndInstallUpdate(releaseVersion)).rejects.toThrow(
+      'spawn failed'
     )
-    expect(h.openPath).toHaveBeenCalledWith(installerPath('1.2.3'))
+    expect(h.openPath).not.toHaveBeenCalled()
     expect(h.quit).not.toHaveBeenCalled()
-    expect(h.info).not.toHaveBeenCalledWith('Opened installer with shell.openPath as fallback')
+    expect(h.error).toHaveBeenCalledTimes(1)
   })
 })

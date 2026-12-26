@@ -161,7 +161,7 @@ describe('configureAppPaths', () => {
 })
 
 describe('mihomoCorePath for the specific-version core (#1269)', () => {
-  const fileName = `mihomo-specific${process.platform === 'win32' ? '.exe' : ''}`
+  const fileName = `mihomo-anytls-specific${process.platform === 'win32' ? '.exe' : ''}`
 
   beforeEach(() => {
     // a packaged, unpacked app: the bundled sidecar is <appPath>/resources/sidecar
@@ -173,9 +173,20 @@ describe('mihomoCorePath for the specific-version core (#1269)', () => {
 
     expect(mihomoCoreDir()).toBe(path.join(tmpRoot, 'app', 'resources', 'sidecar'))
     expect(specificCoreDir()).toBe(path.join(appDataDir, 'mihomo-party', 'cores'))
+    writeFixture(path.join(specificCoreDir(), fileName), 'custom')
     expect(mihomoCorePath('mihomo-specific')).toBe(path.join(specificCoreDir(), fileName))
     expect(path.dirname(mihomoCorePath('mihomo'))).toBe(mihomoCoreDir())
     expect(path.dirname(mihomoCorePath('mihomo-smart'))).toBe(mihomoCoreDir())
+  })
+
+  it('ignores official cores and falls back to our stable bundle', async () => {
+    const { mihomoCorePath, mihomoCoreDir, specificCoreDir } = await import('./dirs')
+    const official = fileName.replace('-anytls', '')
+    writeFixture(path.join(specificCoreDir(), official), 'official')
+    writeFixture(path.join(mihomoCoreDir(), official), 'official')
+    expect(mihomoCorePath('mihomo-specific')).toBe(mihomoCorePath('mihomo'))
+    expect(mihomoCorePath('mihomo-smart')).toBe(mihomoCorePath('mihomo'))
+    expect(mihomoCorePath('mihomo-alpha')).toBe(mihomoCorePath('mihomo'))
   })
 
   it('keeps using a core an older version installed into the bundle until it is reinstalled', async () => {

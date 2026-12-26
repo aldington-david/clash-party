@@ -86,7 +86,6 @@ export async function setupFirewall(): Promise<void> {
   if (process.platform === 'win32') {
     const rules = [
       { name: 'mihomo', program: mihomoCorePath('mihomo') },
-      { name: 'mihomo-alpha', program: mihomoCorePath('mihomo-alpha') },
       { name: 'Mihomo Party', program: exePath() }
     ]
     for (const rule of rules) {

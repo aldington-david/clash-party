@@ -26,6 +26,13 @@ vi.mock('electron', () => ({
 }))
 
 vi.mock('@electron-toolkit/utils', () => ({ is: { dev: false } }))
+vi.mock('electron-window-state', () => ({ default: vi.fn() }))
+
+vi.mock('../window', () => ({ mainWindow: null }))
+vi.mock('./dirs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./dirs')>()),
+  resourcesFilesDir: () => path.join(process.cwd(), 'resources', 'themes')
+}))
 
 vi.mock('sysproxy-rs', () => ({
   triggerAutoProxy: vi.fn(),
@@ -56,7 +63,7 @@ vi.mock('../core/manager', () => ({
 function seedLegacyData(): void {
   writeFileSync(
     path.join(dataDir, 'config.yaml'),
-    yaml.stringify({ core: 'mihomo', modeSelected: true, operationMode: 'simple' })
+    yaml.stringify({ core: 'mihomo-smart', modeSelected: true, operationMode: 'simple' })
   )
   writeFileSync(
     path.join(dataDir, 'profile.yaml'),
@@ -124,6 +131,8 @@ describe('local migration', () => {
 
   it('migrates legacy simple-mode data into a local profile', async () => {
     seedLegacyData()
+    const { getAppConfig } = await import('../config/app')
+    expect(await getAppConfig()).toMatchObject({ core: 'mihomo', operationMode: 'simple' })
     const { initBasic } = await import('./init')
     await initBasic()
 
@@ -145,6 +154,8 @@ describe('local migration', () => {
     const appConfig = yaml.parse(readFileSync(path.join(dataDir, 'config.yaml'), 'utf-8'))
     expect(appConfig.operationMode).toBeUndefined()
     expect(appConfig.modeSelected).toBeUndefined()
+    expect(appConfig.core).toBe('mihomo')
+    expect(await getAppConfig()).not.toHaveProperty('operationMode')
   }, 15000)
 
   it('heals a local profile that lost its name', async () => {
@@ -174,7 +185,12 @@ describe('local migration', () => {
   it('keeps the original YAML and active selection when a local profile is already migrated', async () => {
     seedLegacyData()
     const canonical = '# edited locally\nproxies: []\nproxy-groups: []\nrules: [MATCH,DIRECT]\n'
-    writeFileSync(path.join(dataDir, 'config.yaml'), yaml.stringify({ core: 'mihomo' }))
+    const settings = { core: 'mihomo-specific', silentStart: false, customTheme: 'user.css' }
+    const configPath = path.join(dataDir, 'config.yaml')
+    writeFileSync(
+      configPath,
+      yaml.stringify({ ...settings, modeSelected: true, operationMode: 'standard' })
+    )
     writeFileSync(
       path.join(dataDir, 'profile.yaml'),
       yaml.stringify({
@@ -190,6 +206,10 @@ describe('local migration', () => {
     const { initBasic } = await import('./init')
     await initBasic()
     expect(readFileSync(file, 'utf8')).toBe(canonical)
+    const config = yaml.parse(readFileSync(configPath, 'utf8'))
+    expect(config).toMatchObject(settings)
+    expect(config).not.toHaveProperty('operationMode')
+    expect(config).not.toHaveProperty('modeSelected')
     expect(yaml.parse(readFileSync(path.join(dataDir, 'profile.yaml'), 'utf8')).current).toBe(
       'remote'
     )

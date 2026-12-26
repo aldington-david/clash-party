@@ -70,7 +70,9 @@ vi.mock('../utils/dirs', () => ({
   mihomoCoreDir: () => CORE_DIR,
   specificCoreDir: () => SPECIFIC_CORE_DIR,
   mihomoCorePath: (core: string) =>
-    core === 'mihomo-specific' ? `${SPECIFIC_CORE_DIR}/mihomo-specific` : `${CORE_DIR}/${core}`
+    core === 'mihomo-specific'
+      ? `${SPECIFIC_CORE_DIR}/mihomo-anytls-specific`
+      : `${CORE_DIR}/${core}`
 }))
 vi.mock('../utils/logger', () => ({
   managerLogger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() }
@@ -193,7 +195,7 @@ describe('grantTunPermissions', () => {
   it('authorizes mihomo-specific on root-installed packages and stages helper + cores into /var/lib/clash-party for dev and user-owned installs', async () => {
     setPlatform('linux')
     mocks.getAppConfig.mockResolvedValue({ core: 'mihomo-specific' })
-    const specificPath = `${SPECIFIC_CORE_DIR}/mihomo-specific`
+    const specificPath = `${SPECIFIC_CORE_DIR}/mihomo-anytls-specific`
     const blessedHelperPath = '/var/lib/clash-party/clash-party-helper'
     const blessedSpecificPath = '/var/lib/clash-party/cores/mihomo-specific'
 
@@ -222,7 +224,7 @@ describe('grantTunPermissions', () => {
           isFile: () => true,
           isDirectory: () => false,
           isSymbolicLink: () => false,
-          uid: 1000,
+          uid: process.getuid?.() ?? 1000,
           mode: 0o100755,
           size: 16,
           ino: 202,
@@ -303,7 +305,7 @@ describe('grantTunPermissions', () => {
           isFile: () => true,
           isDirectory: () => false,
           isSymbolicLink: () => false,
-          uid: 1000,
+          uid: process.getuid?.() ?? 1000,
           mode: 0o100755,
           size: 16,
           ino: 203,
@@ -319,6 +321,11 @@ describe('grantTunPermissions', () => {
       authorized: false,
       serviceReady: true
     })
+
+    await syncUpgradedBlessedCore(undefined)
+    await syncUpgradedBlessedCore('mihomo')
+    expect(mocks.copyFile).not.toHaveBeenCalled()
+    expect(mocks.rename).not.toHaveBeenCalled()
     await grantTunPermissions()
     expect(mocks.execFile).toHaveBeenCalledTimes(1)
     expect(mocks.execFile.mock.calls[0][1]).toEqual([
@@ -468,7 +475,7 @@ describe('grantTunPermissions', () => {
     mocks.rename.mockImplementationOnce(async () => {
       elfStable = selfUpgraded
     })
-    await Promise.all([syncUpgradedBlessedCore(), syncUpgradedBlessedCore()])
+    await Promise.all([syncUpgradedBlessedCore('mihomo'), syncUpgradedBlessedCore('mihomo')])
     expect(mocks.copyFile).toHaveBeenCalledTimes(1)
     expect(mocks.copyFile).toHaveBeenCalledWith(
       blessedStablePath,
@@ -777,7 +784,10 @@ describe('checkHighPrivilegeCore on Windows', () => {
       mocks.execFile.mockImplementation(
         (_file: string, args: string[], _options: unknown, cb: ExecCallback) => {
           if (args.includes('/FI')) {
-            cb(null, { stdout: '"mihomo-smart.exe","13848","Console","1","50,000 K"', stderr: '' })
+            cb(null, {
+              stdout: '"mihomo-anytls-specific.exe","13848","Console","1","50,000 K"',
+              stderr: ''
+            })
           } else {
             cb(new Error('Command failed: tasklist /FO CSV /NH'))
           }

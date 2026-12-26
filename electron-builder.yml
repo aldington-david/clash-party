@@ -6,6 +6,9 @@ files:
   - 'out/**/*'
   - 'resources/*.png'
   - '!services/**'
+  - '!.anytls/*'
+  - '!.anytls-build.json'
+  - '!core-build-info.json'
   - '!**/*.map'
   - '!**/*.{ts,tsx,mts,cts}'
   - '!**/*.{test,spec}.{js,cjs,mjs,jsx}'
@@ -20,6 +23,8 @@ extraResources:
       - '!**/.DS_Store'
       - '!**/Thumbs.db'
       - '!**/*.map'
+  - from: './resources/themes/homohub.css'
+    to: 'files/homohub.css'
 protocols:
   name: 'Clash Party URI Scheme'
   schemes:
@@ -37,7 +42,6 @@ win:
     - '!node_modules/file-icon{,/**}'
   target:
     - nsis
-    - 7z
   artifactName: clash-party-windows-${version}-${arch}-portable.${ext}
 nsis:
   artifactName: clash-party-windows-${version}-${arch}-setup.${ext}
@@ -55,7 +59,8 @@ mac:
     - from: './build/pkg-scripts/party.mihomo.helper.plist'
       to: 'files/party.mihomo.helper.plist'
   entitlementsInherit: build/entitlements.mac.plist
-  hardenedRuntime: true
+  identity: '-'
+  hardenedRuntime: false
   gatekeeperAssess: false
   extendInfo:
     - NSCameraUsageDescription: Application requests access to the device's camera.
@@ -93,9 +98,6 @@ linux:
       Icon: mihomo-party
   target:
     - deb
-    - rpm
-    - pacman
-    - tar.gz
   maintainer: mihomo-party-org
   category: Utility
   artifactName: clash-party-linux-${version}-${arch}.${ext}

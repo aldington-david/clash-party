@@ -1,0 +1,528 @@
+diff --git a/build/installer.nsh b/build/installer.nsh
+index e9e079d5..3726db27 100644
+--- a/build/installer.nsh
++++ b/build/installer.nsh
+@@ -1,98 +1,5 @@
+ !include "LogicLib.nsh"
+ 
+-Var /GLOBAL customCheckSelfPid
+-Var /GLOBAL customCheckRetry
+-
+-!macro CUSTOM_FIND_APP_PROCESSES _RETURN
+-  nsExec::Exec `"$CmdPath" /S /C ""$SYSDIR\tasklist.exe" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${APP_EXECUTABLE_FILENAME}\"" /C:"\"mihomo.exe\"" /C:"\"mihomo-alpha.exe\"" /C:"\"mihomo-smart.exe\"" /C:"\"mihomo-specific.exe\"" /C:"\"TrafficMonitor.exe\"""`
+-  Pop ${_RETURN}
+-!macroend
+-
+-!macro customCheckAppRunning
+-  Push $R0
+-  Push $R1
+-  System::Call 'kernel32::GetCurrentProcessId() i.s'
+-  Pop $customCheckSelfPid
+-  StrCpy $customCheckRetry 0
+-
+-  !insertmacro CUSTOM_FIND_APP_PROCESSES $R0
+-  ${If} $R0 != 0
+-    Goto customCheckExit
+-  ${EndIf}
+-
+-  ${If} ${isUpdated}
+-    StrCpy $R1 0
+-    ${Do}
+-      Sleep 500
+-      !insertmacro CUSTOM_FIND_APP_PROCESSES $R0
+-      ${If} $R0 != 0
+-        ${ExitDo}
+-      ${EndIf}
+-      IntOp $R1 $R1 + 1
+-    ${LoopUntil} $R1 >= 12
+-    ${If} $R0 != 0
+-      Goto customCheckHitDone
+-    ${EndIf}
+-  ${Else}
+-    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK customDoStopProcess
+-    Quit
+-  ${EndIf}
+-
+-  customDoStopProcess:
+-  DetailPrint "$(appClosing)"
+-
+-  nsExec::Exec `"$SYSDIR\taskkill.exe" /IM "${APP_EXECUTABLE_FILENAME}" /FI "PID ne $customCheckSelfPid"`
+-  Pop $R0
+-  nsExec::Exec `"$SYSDIR\taskkill.exe" /IM "TrafficMonitor.exe" /FI "PID ne $customCheckSelfPid"`
+-  Pop $R1
+-  ${If} $R0 == 0
+-  ${OrIf} $R1 == 0
+-    Sleep 500
+-    !insertmacro CUSTOM_FIND_APP_PROCESSES $R0
+-    ${If} $R0 != 0
+-      Goto customCheckHitDone
+-    ${EndIf}
+-  ${EndIf}
+-
+-  StrCpy $customCheckRetry 0
+-  customForceLoop:
+-  IntOp $customCheckRetry $customCheckRetry + 1
+-
+-  nsExec::Exec `"$SYSDIR\taskkill.exe" /F /IM "${APP_EXECUTABLE_FILENAME}" /FI "PID ne $customCheckSelfPid"`
+-  Pop $R0
+-  nsExec::Exec `"$SYSDIR\taskkill.exe" /F /IM "mihomo.exe" /FI "PID ne $customCheckSelfPid"`
+-  Pop $R0
+-  nsExec::Exec `"$SYSDIR\taskkill.exe" /F /IM "mihomo-alpha.exe" /FI "PID ne $customCheckSelfPid"`
+-  Pop $R0
+-  nsExec::Exec `"$SYSDIR\taskkill.exe" /F /IM "mihomo-smart.exe" /FI "PID ne $customCheckSelfPid"`
+-  Pop $R0
+-  nsExec::Exec `"$SYSDIR\taskkill.exe" /F /IM "mihomo-specific.exe" /FI "PID ne $customCheckSelfPid"`
+-  Pop $R0
+-  nsExec::Exec `"$SYSDIR\taskkill.exe" /F /IM "TrafficMonitor.exe" /FI "PID ne $customCheckSelfPid"`
+-  Pop $R0
+-
+-  Sleep 1000
+-  !insertmacro CUSTOM_FIND_APP_PROCESSES $R0
+-  ${If} $R0 != 0
+-    Goto customCheckHitDone
+-  ${EndIf}
+-
+-  ${If} $customCheckRetry >= 2
+-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY customRetryForce
+-    Quit
+-    customRetryForce:
+-    StrCpy $customCheckRetry 0
+-  ${EndIf}
+-  Goto customForceLoop
+-
+-  customCheckHitDone:
+-  Sleep 300
+-
+-  customCheckExit:
+-  Pop $R1
+-  Pop $R0
+-!macroend
+-
+ !ifdef BUILD_UNINSTALLER
+   !include "nsDialogs.nsh"
+   !include "WinMessages.nsh"
+@@ -177,3 +84,23 @@ FunctionEnd
+   ${EndIf}
+ !macroend
+ !endif
++
++!ifndef BUILD_UNINSTALLER
++!macro customInstall
++  ${If} ${Silent}
++  ${AndIf} ${isUpdated}
++  ${AndIf} ${isForceRun}
++  ${AndIf} ${UAC_IsAdmin}
++    ${StdUtils.TestParameter} $R9 "keep-tun-admin"
++    ${If} $R9 == "true"
++      ClearErrors
++      Exec '"$appExe" --updated'
++      ${If} ${Errors}
++        DetailPrint "Clash Party was installed but could not be restarted with administrator privileges."
++        SetErrorLevel 2
++      ${EndIf}
++      Return
++    ${EndIf}
++  ${EndIf}
++!macroend
++!endif
+diff --git a/src/main/resolve/autoUpdater.test.ts b/src/main/resolve/autoUpdater.test.ts
+index c69e7dd5..81dafed3 100644
+--- a/src/main/resolve/autoUpdater.test.ts
++++ b/src/main/resolve/autoUpdater.test.ts
+@@ -1,4 +1,8 @@
++import { createHash } from 'node:crypto'
++import { EventEmitter } from 'node:events'
+ import path from 'path'
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+ 
++const releaseVersion = '1.2.3-anytls-v1.19.35-r6'
++
+ const h = vi.hoisted(() => ({
+@@ -57,12 +61,23 @@ function installerPath(version: string): string {
+ beforeEach(async () => {
+   vi.resetModules()
+   vi.resetAllMocks()
+   setPlatform('win32')
+-  h.existsSync.mockReturnValue(true)
++  h.existsSync.mockReturnValue(false)
+   h.getAppConfig.mockResolvedValue({})
+   h.getControledMihomoConfig.mockResolvedValue({ 'mixed-port': 7890 })
+   h.checkAdminPrivileges.mockResolvedValue(true)
+-  h.spawn.mockReturnValue({ unref: h.unref })
++  const payload = Buffer.from('installer')
++  const name = path.basename(installerPath('1.2.3'))
++  const digest = 'sha256:' + createHash('sha256').update(payload).digest('hex')
++  h.get
++    .mockResolvedValueOnce({ data: { tag_name: 'v' + releaseVersion } })
++    .mockResolvedValueOnce({ data: { assets: [{ name, digest }] } })
++    .mockResolvedValueOnce({ status: 200, data: payload })
++  h.spawn.mockImplementation(() => {
++    const child = Object.assign(new EventEmitter(), { unref: h.unref })
++    queueMicrotask(() => child.emit('spawn'))
++    return child
++  })
+   h.unref.mockReturnValue(undefined)
+   h.openPath.mockResolvedValue('')
+   h.quit.mockReturnValue(undefined)
+@@ -80,7 +95,7 @@ afterEach(() => {
+
+ describe('downloadAndInstallUpdate on Windows', () => {
+   it('spawns the installer detached as admin and quits the app', async () => {
+-    await autoUpdater.downloadAndInstallUpdate('1.2.3')
++    await autoUpdater.downloadAndInstallUpdate(releaseVersion)
+
+     expect(h.spawn).toHaveBeenCalledWith(
+       installerPath('1.2.3'),
+@@ -95,17 +110,16 @@ describe('downloadAndInstallUpdate on Windows', () => {
+     expect(h.openPath).not.toHaveBeenCalled()
+   })
+ 
+-  it('throws when spawn fails and the shell.openPath fallback returns an error', async () => {
++  it('reports a launch failure without a second shell prompt or exiting', async () => {
+     h.spawn.mockImplementation(() => {
+       throw new Error('spawn failed')
+     })
+-    h.openPath.mockResolvedValue('Access is denied')
+ 
+-    await expect(autoUpdater.downloadAndInstallUpdate('1.2.3')).rejects.toThrow(
+-      'Failed to execute installer: spawn failed. Fallback also failed: Access is denied'
+-    )
+-    expect(h.openPath).toHaveBeenCalledWith(installerPath('1.2.3'))
++    await expect(autoUpdater.downloadAndInstallUpdate(releaseVersion)).rejects.toThrow(
++      'spawn failed'
++    )
++    expect(h.openPath).not.toHaveBeenCalled()
+     expect(h.quit).not.toHaveBeenCalled()
+-    expect(h.info).not.toHaveBeenCalledWith('Opened installer with shell.openPath as fallback')
++    expect(h.error).toHaveBeenCalledTimes(1)
+   })
+ })
+diff --git a/src/main/resolve/autoUpdater.ts b/src/main/resolve/autoUpdater.ts
+index dba568cb..e8a53245 100644
+--- a/src/main/resolve/autoUpdater.ts
++++ b/src/main/resolve/autoUpdater.ts
+@@ -1,11 +1,13 @@
+-import { copyFile, rm, writeFile } from 'fs/promises'
++import { copyFile, readFile, rm, writeFile } from 'fs/promises'
+ import path from 'path'
+ import { existsSync } from 'fs'
+ import os from 'os'
+-import { exec, execSync, spawn } from 'child_process'
++import { exec, execFile, execSync, spawn } from 'child_process'
++import { once } from 'events'
+ import { promisify } from 'util'
+ import { createHash } from 'crypto'
+ import { app, shell } from 'electron'
+ import i18next from 'i18next'
++import { release_tag as currentTag } from '../../../.anytls-build.json'
+ import { mainWindow } from '../window'
+ import { appLogger } from '../utils/logger'
+@@ -24,6 +26,7 @@ const GITHUB_PROXIES = [
+ ]
+ 
+ let updateInstallPromise: Promise<void> | undefined
++let manualRetryRequired = false
+ 
+ interface GitHubReleaseAsset {
+   name: string
+@@ -113,7 +116,22 @@ export async function checkUpdate(): Promise<IAppVersion | undefined> {
+     throw new Error('Invalid latest.yml from update source')
+   }
+   const currentVersion = app.getVersion()
+-  if (compareVersions(latest.version, currentVersion) > 0) {
++  if (!('releaseTag' in latest)) {
++    if (compareVersions(latest.version, currentVersion) <= 0) return undefined
++    throw new Error('Missing fork release tag')
++  }
++  const local = parseReleaseTag(currentTag)
++  const remote = parseReleaseTag(latest.releaseTag)
++  if (local.app !== currentVersion || remote.app !== latest.version) {
++    throw new Error('Release tag does not match the application version')
++  }
++  if (compareVersions(remote.order, local.order) > 0) {
++    latest.version = remote.version
++    if (process.platform === 'win32' && !isPortable()) {
++      latest.manualRetryRequired = manualRetryRequired
++    } else {
++      delete latest.manualRetryRequired
++    }
+     return latest
+   } else {
+     return undefined
+@@ -138,11 +156,16 @@ function compareVersions(a: string, b: string): number {
+   return 0
+ }
+ 
+-export function downloadAndInstallUpdate(version: string): Promise<void> {
++export function downloadAndInstallUpdate(version: string, automatic = false): Promise<void> {
++  if (automatic && process.platform === 'win32' && !isPortable() && manualRetryRequired) {
++    return Promise.reject(new Error('Automatic update paused for this application session'))
++  }
+   if (updateInstallPromise) return updateInstallPromise
+ 
+-  updateInstallPromise = installUpdate(version).catch((error) => {
++  updateInstallPromise = installUpdate(version).catch(async (error) => {
++    if (process.platform === 'win32' && !isPortable()) manualRetryRequired = true
+     updateInstallPromise = undefined
++    await appLogger.error('Failed to download or install update', error)
+     throw error
+   })
+   return updateInstallPromise
+@@ -241,51 +264,33 @@ async function installUpdate(requestedVersion: string): Promise<void> {
+       await writeFile(path.join(dataDir(), file), fileBuffer)
+     }
+     if (file.endsWith('.exe')) {
+-      try {
+-        const installerPath = path.join(dataDir(), file)
+-        const installerArgs = ['/S', '--updated', '--force-run']
+-        const isAdmin = await checkAdminPrivileges()
+-
+-        if (isAdmin) {
+-          await appLogger.info('Running installer with existing admin privileges')
+-          spawn(installerPath, installerArgs, {
+-            detached: true,
+-            stdio: 'ignore'
+-          }).unref()
+-        } else {
+-          // 提升权限安装
+-          const escapedPath = installerPath.replace(/'/g, "''")
+-          const argsString = installerArgs.map((arg) => arg.replace(/'/g, "''")).join("', '")
+-
+-          const command = `powershell -NoProfile -Command "Start-Process -FilePath '${escapedPath}' -ArgumentList '${argsString}' -Verb RunAs -WindowStyle Hidden"`
+-
+-          await appLogger.info('Starting installer with elevated privileges')
+-
+-          const execPromise = promisify(exec)
+-          await execPromise(command, { windowsHide: true })
++      const installerPath = path.join(dataDir(), file)
++      const installerArgs = ['/S', '--updated', '--force-run']
++      const [{ tun }, isAdmin] = await Promise.all([
++        getControledMihomoConfig(),
++        checkAdminPrivileges()
++      ])
++      if (isAdmin && tun?.enable) installerArgs.push('--keep-tun-admin')
+ 
+-          await appLogger.info('Installer started successfully with elevation')
+-        }
+-        app.quit()
+-      } catch (installerError) {
+-        await appLogger.error('Failed to start installer, trying fallback', installerError)
+-
+-        // Fallback: 尝试使用 shell.openPath 打开安装包
+-        try {
+-          const openError = await shell.openPath(path.join(dataDir(), file))
+-          if (openError) throw new Error(openError)
+-          await appLogger.info('Opened installer with shell.openPath as fallback')
+-        } catch (fallbackError) {
+-          await appLogger.error('Fallback method also failed', fallbackError)
+-          const installerErrorMessage =
+-            installerError instanceof Error ? installerError.message : String(installerError)
+-          const fallbackErrorMessage =
+-            fallbackError instanceof Error ? fallbackError.message : String(fallbackError)
+-          throw new Error(
+-            `Failed to execute installer: ${installerErrorMessage}. Fallback also failed: ${fallbackErrorMessage}`
+-          )
+-        }
++      if (isAdmin) {
++        const installer = spawn(installerPath, installerArgs, {
++          detached: true,
++          stdio: 'ignore'
++        })
++        await once(installer, 'spawn')
++        installer.unref()
++        await appLogger.info('Installer started with existing administrator privileges')
++      } else {
++        const quote = (value: string): string => `'${value.replace(/'/g, "''")}'`
++        const script = `try { Start-Process -FilePath ${quote(installerPath)} -ArgumentList ${installerArgs.map(quote).join(', ')} -Verb RunAs -WindowStyle Hidden -ErrorAction Stop } catch { exit 1 }`
++        await promisify(execFile)(
++          'powershell.exe',
++          ['-NoProfile', '-NonInteractive', '-Command', script],
++          { windowsHide: true }
++        )
++        await appLogger.info('Installer started after elevation was approved')
+       }
++      app.quit()
+     }
+     if (file.endsWith('.7z')) {
+       await copyFile(path.join(resourcesFilesDir(), '7za.exe'), path.join(dataDir(), '7za.exe'))
+@@ -315,7 +320,6 @@ async function installUpdate(requestedVersion: string): Promise<void> {
+       }
+     }
+   } catch (e) {
+-    await appLogger.error('Failed to download or install update', e)
+     await rm(path.join(dataDir(), file), { force: true }).catch((removeError) =>
+       appLogger.warn('Failed to remove failed update file', removeError)
+     )
+diff --git a/src/renderer/src/components/settings/actions.tsx b/src/renderer/src/components/settings/actions.tsx
+index 083bcf29..202dd3c2 100644
+--- a/src/renderer/src/components/settings/actions.tsx
++++ b/src/renderer/src/components/settings/actions.tsx
+@@ -9,6 +9,7 @@ import {
+   resetAppConfig
+ } from '@renderer/utils/ipc'
+ import { useState } from 'react'
++import { mutate } from 'swr'
+ import { platform, version } from '@renderer/utils/init'
+ import { IoIosHelpCircle } from 'react-icons/io'
+ import { getDriver } from '@renderer/App'
+@@ -24,6 +25,7 @@ const Actions: React.FC = () => {
+   const { appConfig } = useAppConfig()
+   const [newVersion, setNewVersion] = useState('')
+   const [changelog, setChangelog] = useState('')
++  const [windowsInstaller, setWindowsInstaller] = useState(false)
+   const [openUpdate, setOpenUpdate] = useState(false)
+   const [checkingUpdate, setCheckingUpdate] = useState(false)
+   const [showResetConfirm, setShowResetConfirm] = useState(false)
+@@ -35,6 +37,7 @@ const Actions: React.FC = () => {
+           onClose={() => setOpenUpdate(false)}
+           version={newVersion}
+           changelog={changelog}
++          windowsInstaller={windowsInstaller}
+         />
+       )}
+       {showResetConfirm && (
+@@ -60,12 +63,19 @@ const Actions: React.FC = () => {
+             size="sm"
+             isLoading={checkingUpdate}
+             onPress={async () => {
++              let isWindowsInstaller = false
+               try {
+                 setCheckingUpdate(true)
+                 const version = await checkUpdate()
+                 if (version) {
++                  isWindowsInstaller = version.manualRetryRequired !== undefined
++                  setWindowsInstaller(isWindowsInstaller)
+                   const canSilentlyUpdate = platform === 'win32' || platform === 'darwin'
+-                  if (appConfig?.silentUpdate !== false && canSilentlyUpdate) {
++                  if (
++                    appConfig?.silentUpdate !== false &&
++                    canSilentlyUpdate &&
++                    !version.manualRetryRequired
++                  ) {
+                     await downloadAndInstallUpdate(version.version)
+                   } else {
+                     setNewVersion(version.version)
+@@ -78,6 +88,13 @@ const Actions: React.FC = () => {
+                   })
+                 }
+               } catch (e) {
++                if (isWindowsInstaller) {
++                  void mutate<IAppVersion | undefined>(
++                    'checkUpdate',
++                    (current) => (current ? { ...current, manualRetryRequired: true } : current),
++                    false
++                  )
++                }
+                 toast.error(String(e))
+               } finally {
+                 setCheckingUpdate(false)
+diff --git a/src/renderer/src/components/updater/updater-button.tsx b/src/renderer/src/components/updater/updater-button.tsx
+index d3f21b41..65f0041b 100644
+--- a/src/renderer/src/components/updater/updater-button.tsx
++++ b/src/renderer/src/components/updater/updater-button.tsx
+@@ -18,7 +18,7 @@ const UpdaterButton: React.FC<Props> = (props) => {
+   const { autoCheckUpdate = false, silentUpdate = true, useWindowFrame = false } = appConfig || {}
+   const [openModal, setOpenModal] = useState(false)
+   const silentUpdateInProgress = useRef(false)
+-  const { data: latest } = useSWR(
++  const { data: latest, mutate } = useSWR(
+     autoCheckUpdate ? 'checkUpdate' : undefined,
+     autoCheckUpdate ? checkUpdate : (): undefined => {},
+     {
+@@ -26,16 +26,23 @@ const UpdaterButton: React.FC<Props> = (props) => {
+     }
+   )
+   const canSilentlyUpdate = platform === 'win32' || platform === 'darwin'
+-  const shouldSilentlyUpdate = autoCheckUpdate && silentUpdate && canSilentlyUpdate
++  const shouldSilentlyUpdate =
++    autoCheckUpdate && silentUpdate && canSilentlyUpdate && !latest?.manualRetryRequired
+ 
+   useEffect(() => {
+     if (!latest || !shouldSilentlyUpdate || silentUpdateInProgress.current) return
+ 
+     silentUpdateInProgress.current = true
+-    void downloadAndInstallUpdate(latest.version).catch(() => {
++    void downloadAndInstallUpdate(latest.version, true).catch(() => {
+       silentUpdateInProgress.current = false
++      if (latest.manualRetryRequired !== undefined) {
++        void mutate(
++          (current) => (current ? { ...current, manualRetryRequired: true } : current),
++          false
++        )
++      }
+     })
+-  }, [latest, shouldSilentlyUpdate])
++  }, [latest, shouldSilentlyUpdate, mutate])
+ 
+   if (!latest || shouldSilentlyUpdate) return null
+ 
+@@ -46,6 +53,7 @@ const UpdaterButton: React.FC<Props> = (props) => {
+           <UpdaterModal
+             version={latest.version}
+             changelog={latest.changelog}
++            windowsInstaller={latest.manualRetryRequired !== undefined}
+             onClose={() => {
+               setOpenModal(false)
+             }}
+diff --git a/src/renderer/src/components/updater/updater-modal.tsx b/src/renderer/src/components/updater/updater-modal.tsx
+index c8e90bf6..b98e6201 100644
+--- a/src/renderer/src/components/updater/updater-modal.tsx
++++ b/src/renderer/src/components/updater/updater-modal.tsx
+@@ -12,15 +12,17 @@ import ReactMarkdown from 'react-markdown'
+ import React, { useState, useEffect } from 'react'
+ import { downloadAndInstallUpdate } from '@renderer/utils/ipc'
+ import { useTranslation } from 'react-i18next'
++import { mutate } from 'swr'
+ 
+ interface Props {
+   version: string
+   changelog: string
+   onClose: () => void
++  windowsInstaller?: boolean
+ }
+ 
+ const UpdaterModal: React.FC<Props> = (props) => {
+-  const { version, changelog, onClose } = props
++  const { version, changelog, onClose, windowsInstaller = false } = props
+   const [downloading, setDownloading] = useState(false)
+   const [progress, setProgress] = useState<{
+     status: 'downloading' | 'verifying'
+@@ -104,6 +106,13 @@ const UpdaterModal: React.FC<Props> = (props) => {
+                   await downloadAndInstallUpdate(version)
+                   onClose()
+                 } catch (e) {
++                  if (windowsInstaller) {
++                    void mutate<IAppVersion | undefined>(
++                      'checkUpdate',
++                      (current) => (current ? { ...current, manualRetryRequired: true } : current),
++                      false
++                    )
++                  }
+                   toast.detailedError(String(e))
+                 } finally {
+                   setDownloading(false)
+diff --git a/src/renderer/src/utils/ipc.ts b/src/renderer/src/utils/ipc.ts
+index 9a9b9432..c3bc4029 100644
+--- a/src/renderer/src/utils/ipc.ts
++++ b/src/renderer/src/utils/ipc.ts
+@@ -206,7 +206,7 @@ interface IpcApi {
+   copyEnv: (type: 'bash' | 'cmd' | 'powershell' | 'fish' | 'nushell') => Promise<void>
+   // Update
+   checkUpdate: () => Promise<IAppVersion | undefined>
+-  downloadAndInstallUpdate: (version: string) => Promise<void>
++  downloadAndInstallUpdate: (version: string, automatic?: boolean) => Promise<void>
+   getVersion: () => Promise<string>
+   platform: () => Promise<NodeJS.Platform>
+   fetchMihomoTags: (
+diff --git a/src/shared/types.d.ts b/src/shared/types.d.ts
+index c029ff25..0e5cbc4e 100644
+--- a/src/shared/types.d.ts
++++ b/src/shared/types.d.ts
+@@ -62,6 +62,7 @@ type NetworkInterfaceInfo = os.NetworkInterfaceInfo
+ interface IAppVersion {
+   version: string
+   changelog: string
++  manualRetryRequired?: boolean
+ }
+ 
+ interface IMihomoVersion {
